@@ -3270,45 +3270,119 @@
     </div>
   </div>
 <script>
-  const NOMBRES_DEFAULT = [
-    "",
-    "ABALSAMO (50824)", "ACEVEDO (62049)", "ACOSTA (61911)", "AGÜERO (61172)",
-    "AGUIAR (60666)", "AIRALA (62116)", "ALÍ (50978)", "ALONSO (62046)",
-    "ÁLVAREZ, JULIAN (62104)", "ÁLVAREZ, CECILIA (50592)", "ARES (61912)", "AZARIO (61047)",
-    "BARRIONUEVO (61957)", "BORRAJO (62108)", "CARRIZO (61980)", "CEJA (62033)",
-    "CUADRA (62081)", "DI RUSSO (62115)", "DÍAZ, JESÚS (61051)", "DÍAZ, VALENTÍN (61962)",
-    "DOMÍNGUEZ (62093)", "FAISAL (60754)", "FERNÁNDEZ (61439)", "GIORGIO (60796)",
-    "GODMAN (62114)", "GODOY (60996)", "GOLDSCHLAGER (62109)", "GONZÁLEZ, SANTIAGO (62095)",
-    "GONZÁLEZ, KEVIN (50961)", "GUAGNINI (60894)", "IGLESIAS (61915)", "IRALA (62110)",
-    "LAFARGA (61199)", "LEGUIZAMÓN (61970)", "LEYES (61008)", "LÓPEZ (50788)",
-    "LUCERO (61009)", "LUNA (60698)", "MARTÍNEZ (61971)", "MELO (49548)",
-    "MENDOZA (62112)", "OLMEDO (60454)", "ORIETA, BELÉN (61945)", "ORIETA, BRENDA (61918)",
-    "ORONÁ (62053)", "ORTIZ, NICOLÁS (62047)", "ORTIZ, OSCAR (61184)", "PARRADO (60926)",
-    "PAVÓN (61975)", "PÉREZ, ITATÍ (61919)", "PÉREZ, SANTIAGO (62085)", "PRETTO (61208)",
-    "REDRUELLO (61996)", "RIVERO (62034)", "ROJAS (61920)", "ROMERO (61989)",
-    "SÁNCHEZ, MARIANGELES (60934)", "SÁNCHEZ, CLAUDIO (61049)", "SATTLER (60458)", "SEMENZA (61951)",
-    "SIFUENTES (50564)", "SIMONIT (60856)", "STAHL (62113)", "TEVEZ (62106)",
-    "TRAVERSO (50863)", "TRIVIÑO (50827)", "VENTRIGLIA (62087)", "ZUBILLAGA (61953)"
-  ];
-  let nombresPermitidos = (function() {
+  /* —— Lista de empleados (los desplegables de nombres) ——
+   * Se arma sola con los cajeros de la programación de Cajeros (nombre + legajo) del mes de hoy y del
+   * mes del tablero. Además:
+   *   - "Agregados a mano" (tablero_lista_extras): los que no están en la programación (reemplazos, etc.).
+   *   - "Quitados" (tablero_lista_quitados): legajos de la programación que no se quieren en la lista.
+   *   - Formato (tablero_lista_formato): legajo → como se escribía antes ("ÁLVAREZ, JULIAN (62104)"),
+   *     para que lo ya guardado en el tablero siga coincidiendo.
+   * Sin programación de Cajeros (no conectado), se usa la lista guardada de antes (tablero_lista_empleados).
+   * Los nombres NO van escritos en este archivo: el repositorio es público. */
+  const LS_LISTA_VIEJA = 'tablero_lista_empleados';
+  const LS_LISTA_EXTRAS = 'tablero_lista_extras';
+  const LS_LISTA_QUITADOS = 'tablero_lista_quitados';
+  const LS_LISTA_FORMATO = 'tablero_lista_formato';
+  function _lsJson(k, def) {
+    try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; } catch (e) { return def; }
+  }
+  function _lsPoner(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function _ordenarNombres(arr) {
+    return arr.slice().sort(function (a, b) { return a.localeCompare(b, 'es', { sensitivity: 'base' }); });
+  }
+  function _legajoDe(nom) { const m = String(nom || '').match(/\((\d{4,})\)\s*$/); return m ? m[1] : ''; }
+  function listaViejaGuardada() {
+    const arr = _lsJson(LS_LISTA_VIEJA, null);
+    return Array.isArray(arr) ? arr.map(function (x) { return String(x || '').trim(); }).filter(Boolean) : [];
+  }
+  let listaExtras = _lsJson(LS_LISTA_EXTRAS, null);
+  let listaQuitados = _lsJson(LS_LISTA_QUITADOS, []);
+  let listaFormato = _lsJson(LS_LISTA_FORMATO, null);
+  if (!Array.isArray(listaQuitados)) listaQuitados = [];
+  let nombresPermitidos = [''].concat(_ordenarNombres(listaViejaGuardada()));
+  let listaDesdeCajeros = false;   // true = la lista sale de la programación de Cajeros
+
+  /** Cajeros de la programación (mes de hoy y del tablero): { legajo: nombre de Cajeros } */
+  function gentePrograCajeros() {
+    const out = {};
     try {
-      const raw = localStorage.getItem('tablero_lista_empleados');
-      if (raw) {
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr) && arr.length) {
-          // asegurar opción vacía al inicio
-          const limpio = arr.map(x => String(x || '').trim()).filter((x, i, a) => x !== '' || i === 0);
-          if (limpio[0] !== '') limpio.unshift('');
-          return limpio;
-        }
+      if (typeof PROG_CAJ !== 'object' || !PROG_CAJ) return out;
+      const hoy = new Date();
+      const claves = [claveMesProg(hoy.getMonth(), hoy.getFullYear())];
+      try {
+        const i = infoFechaTablero();
+        if (i) claves.push(claveMesProg(i.mes, i.anio));
+      } catch (e) {}
+      claves.forEach(function (k) {
+        const m = PROG_CAJ[k];
+        (m && m.people || []).forEach(function (p) {
+          const leg = String(p.id || '').trim();
+          if (leg && !out[leg]) out[leg] = String(p.name || '').trim();
+        });
+      });
+    } catch (e) {}
+    return out;
+  }
+  /** "ORTIZ, NICOLAS" → "ORTIZ (62047)", o "ORTIZ, NICOLAS (62047)" si hay otro ORTIZ */
+  function nombreParaLista(leg, nomCaj, apellidosRepetidos) {
+    const n = String(nomCaj || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!n) return leg;
+    const ape = n.split(',')[0].trim();
+    const texto = (apellidosRepetidos[ape] && n.indexOf(',') >= 0) ? n.replace(/\s*,\s*/, ', ') : ape;
+    return texto + ' (' + leg + ')';
+  }
+  /** Vuelve a armar nombresPermitidos. Devuelve true si cambió. */
+  function refrescarListaEmpleados() {
+    const gente = gentePrograCajeros();
+    const legs = Object.keys(gente);
+    let nueva;
+    if (!legs.length) {
+      listaDesdeCajeros = false;
+      nueva = listaViejaGuardada();
+      if (Array.isArray(listaExtras)) listaExtras.forEach(function (n) { if (nueva.indexOf(n) < 0) nueva.push(n); });
+    } else {
+      listaDesdeCajeros = true;
+      // Primera vez con Cajeros: la lista de antes pasa a dar el formato; los que no están en Cajeros, a "agregados a mano"
+      if (!listaFormato || !Array.isArray(listaExtras)) {
+        const formato = {}, extras = [];
+        listaViejaGuardada().forEach(function (n) {
+          const l = _legajoDe(n);
+          if (l && gente[l] != null) formato[l] = n;
+          else extras.push(n);
+        });
+        listaFormato = listaFormato || formato;
+        if (!Array.isArray(listaExtras)) listaExtras = extras;
+        _lsPoner(LS_LISTA_FORMATO, listaFormato);
+        _lsPoner(LS_LISTA_EXTRAS, listaExtras);
       }
-    } catch (e) {}
-    return NOMBRES_DEFAULT.slice();
-  })();
+      const apeCuenta = {};
+      legs.forEach(function (l) {
+        const ape = String(gente[l] || '').toUpperCase().split(',')[0].trim();
+        apeCuenta[ape] = (apeCuenta[ape] || 0) + 1;
+      });
+      const rep = {};
+      Object.keys(apeCuenta).forEach(function (a) { if (apeCuenta[a] > 1) rep[a] = true; });
+      nueva = [];
+      legs.forEach(function (l) {
+        if (listaQuitados.indexOf(l) >= 0) return;
+        nueva.push(listaFormato[l] || nombreParaLista(l, gente[l], rep));
+      });
+      listaExtras.forEach(function (n) {
+        const l = _legajoDe(n);
+        if (l && gente[l] != null) return; // ya viene de Cajeros
+        if (nueva.indexOf(n) < 0) nueva.push(n);
+      });
+    }
+    nueva = [''].concat(_ordenarNombres(nueva));
+    const cambio = JSON.stringify(nueva) !== JSON.stringify(nombresPermitidos);
+    nombresPermitidos = nueva;
+    return cambio;
+  }
   function guardarListaEmpleados() {
-    try {
-      localStorage.setItem('tablero_lista_empleados', JSON.stringify(nombresPermitidos));
-    } catch (e) {}
+    // Sin Cajeros se sigue guardando la lista entera como antes
+    if (!listaDesdeCajeros) _lsPoner(LS_LISTA_VIEJA, nombresPermitidos.filter(Boolean));
+    if (Array.isArray(listaExtras)) _lsPoner(LS_LISTA_EXTRAS, listaExtras);
+    _lsPoner(LS_LISTA_QUITADOS, listaQuitados);
   }
 
   const colorMap = {
@@ -3791,7 +3865,8 @@
         feriados: (m.feriados || []).map(Number).filter(function (d) { return d >= 1 && d <= dias; }),
         codList: (m.codigos || []).map(function (c) { return String(c || '').trim().toUpperCase(); }).filter(Boolean)
       };
-    });
+    });    // La lista de empleados sale de la programación de Cajeros
+    try { refrescarListaEmpleados(); } catch (e) {}
   }
 
   async function fetchJsonProg(url, opts) {
@@ -4752,6 +4827,7 @@
     selectNombre.innerHTML = '';
     const info = infoFechaTablero();
     const turno = (turnoEfectivo || '').trim().toUpperCase();
+    try { refrescarListaEmpleados(); } catch (e) {}
     const lista = (nombresPermitidos || []).slice();
     if (nombreSel && !lista.includes(nombreSel)) lista.push(nombreSel);
     yaUsados = yaUsados || new Set();
@@ -8237,6 +8313,9 @@ function abrirPanelCajerosDia() {
         historial: JSON.parse(localStorage.getItem('tablero_historial') || '[]'),
         borradores: JSON.parse(localStorage.getItem('tablero_borradores') || '{}'),
         empleados: localStorage.getItem('tablero_lista_empleados'),
+        empleadosExtras: localStorage.getItem('tablero_lista_extras'),
+        empleadosQuitados: localStorage.getItem('tablero_lista_quitados'),
+        empleadosFormato: localStorage.getItem('tablero_lista_formato'),
         original: localStorage.getItem('tablero_original'),
         editable: localStorage.getItem('tablero_editable'),
         programacion: prog,
@@ -8277,6 +8356,10 @@ try { registrarAuditoria('export_respaldo', 'Exportó respaldo completo'); } cat
         if (pack.historial) localStorage.setItem('tablero_historial', typeof pack.historial === 'string' ? pack.historial : JSON.stringify(pack.historial));
         if (pack.borradores) localStorage.setItem('tablero_borradores', typeof pack.borradores === 'string' ? pack.borradores : JSON.stringify(pack.borradores));
         if (pack.empleados != null) localStorage.setItem('tablero_lista_empleados', typeof pack.empleados === 'string' ? pack.empleados : JSON.stringify(pack.empleados));
+        [['empleadosExtras', 'tablero_lista_extras'], ['empleadosQuitados', 'tablero_lista_quitados'], ['empleadosFormato', 'tablero_lista_formato']].forEach(function (x) {
+          const v = pack[x[0]];
+          if (v != null) localStorage.setItem(x[1], typeof v === 'string' ? v : JSON.stringify(v));
+        });
         if (pack.original) localStorage.setItem('tablero_original', typeof pack.original === 'string' ? pack.original : JSON.stringify(pack.original));
         if (pack.editable) localStorage.setItem('tablero_editable', typeof pack.editable === 'string' ? pack.editable : JSON.stringify(pack.editable));
         if (pack.programacion && typeof pack.programacion === 'object') {
@@ -12813,7 +12896,10 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
 
     const help = document.createElement('p');
     help.style.cssText = 'font-size:0.85rem;color:#666;margin-bottom:12px;';
-    help.textContent = 'Estos nombres aparecen en los desplegables. Agregá o quitá según necesites. Se guarda en este navegador.';
+    try { refrescarListaEmpleados(); } catch (e) {}
+    help.textContent = listaDesdeCajeros
+      ? 'La lista se arma sola con los cajeros de la programación de Cajeros (nombre y legajo). Acá podés agregar a alguien que no esté en la programación, o quitar a alguien de la lista. Se guarda en este navegador.'
+      : 'Cajeros no está conectado (botón 🔗): por ahora la lista es la guardada en este navegador. Agregá o quitá según necesites.';
     body.appendChild(help);
 
     const addRow = document.createElement('div');
@@ -12830,16 +12916,21 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     function agregar() {
       const v = (input.value || '').trim();
       if (!v) return;
-      if (nombresPermitidos.some(n => n.toUpperCase() === v.toUpperCase())) {
-        alert('Ese nombre ya está en la lista.');
-        return;
+      const leg = _legajoDe(v);
+      // Si es alguien de la programación que se había quitado, vuelve
+      if (leg && listaQuitados.indexOf(leg) >= 0 && gentePrograCajeros()[leg] != null) {
+        listaQuitados = listaQuitados.filter(function (l) { return l !== leg; });
+      } else {
+        if (nombresPermitidos.some(n => n.toUpperCase() === v.toUpperCase() || (leg && _legajoDe(n) === leg))) {
+          alert('Ese nombre ya está en la lista.');
+          return;
+        }
+        if (!Array.isArray(listaExtras)) listaExtras = [];
+        listaExtras.push(v);
+        if (!listaDesdeCajeros) nombresPermitidos.push(v);
       }
-      nombresPermitidos.push(v);
-      nombresPermitidos.sort((a, b) => {
-        if (a === '') return -1;
-        if (b === '') return 1;
-        return a.localeCompare(b, 'es', { sensitivity: 'base' });
-      });
+      if (listaDesdeCajeros) refrescarListaEmpleados();
+      else nombresPermitidos = [''].concat(_ordenarNombres(nombresPermitidos.filter(Boolean)));
       guardarListaEmpleados();
       input.value = '';
       renderLista();
@@ -12858,32 +12949,67 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
 
     function renderLista() {
       lista.innerHTML = '';
+      const gente = gentePrograCajeros();
       const items = nombresPermitidos.filter(n => n !== '');
       if (!items.length) {
         lista.innerHTML = '<div style="padding:20px;text-align:center;color:#888;">Lista vacía</div>';
-        return;
+      }
+      function fila(texto, nota, btnTxt, btnTitle, btnColor, accion, gris) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #f0ebe3;font-weight:600;' + (gris ? 'color:#999;' : '');
+        const span = document.createElement('span');
+        span.textContent = texto;
+        if (nota) {
+          const small = document.createElement('small');
+          small.textContent = '  ' + nota;
+          small.style.cssText = 'font-weight:400;color:#8a6d3b;';
+          span.appendChild(small);
+        }
+        const btn = document.createElement('button');
+        btn.textContent = btnTxt;
+        btn.title = btnTitle;
+        btn.style.cssText = 'background:' + btnColor + ';color:#fff;border:none;border-radius: 0;padding:4px 8px;cursor:pointer;white-space:nowrap;';
+        btn.onclick = accion;
+        row.appendChild(span);
+        row.appendChild(btn);
+        lista.appendChild(row);
       }
       items.forEach((nom) => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #f0ebe3;font-weight:600;';
-        const span = document.createElement('span');
-        span.textContent = nom;
-        const btnDel = document.createElement('button');
-        btnDel.textContent = '🗑';
-        btnDel.title = 'Quitar';
-        btnDel.style.cssText = 'background:#e57373;color:#fff;border:none;border-radius: 0;padding:4px 8px;cursor:pointer;';
-        btnDel.onclick = () => {
+        const leg = _legajoDe(nom);
+        const deCajeros = listaDesdeCajeros && leg && gente[leg] != null;
+        fila(nom, (listaDesdeCajeros && !deCajeros) ? '(agregado a mano)' : '', '🗑', 'Quitar', '#e57373', () => {
           if (!confirm('¿Quitar de la lista?\n' + nom)) return;
-          nombresPermitidos = nombresPermitidos.filter(n => n !== nom);
-          if (nombresPermitidos[0] !== '') nombresPermitidos.unshift('');
+          if (deCajeros) {
+            if (listaQuitados.indexOf(leg) < 0) listaQuitados.push(leg);
+          } else {
+            if (Array.isArray(listaExtras)) listaExtras = listaExtras.filter(n => n !== nom);
+            if (!listaDesdeCajeros) nombresPermitidos = nombresPermitidos.filter(n => n !== nom);
+          }
+          if (listaDesdeCajeros) refrescarListaEmpleados();
           guardarListaEmpleados();
           renderLista();
           marcarCambios();
-        };
-        row.appendChild(span);
-        row.appendChild(btnDel);
-        lista.appendChild(row);
+        });
       });
+      // Los de la programación que se quitaron a mano: se pueden volver a poner
+      if (listaDesdeCajeros) {
+        const quitados = listaQuitados.filter(l => gente[l] != null);
+        if (quitados.length) {
+          const tit = document.createElement('div');
+          tit.textContent = 'Quitados (están en la programación de Cajeros)';
+          tit.style.cssText = 'padding:8px 12px;background:#f5efe4;font-size:0.85rem;color:#666;';
+          lista.appendChild(tit);
+          quitados.forEach((l) => {
+            fila(gente[l] ? gente[l] + ' (' + l + ')' : l, '', 'Volver a poner', 'Volver a ponerlo en la lista', '#1e5a3a', () => {
+              listaQuitados = listaQuitados.filter(x => x !== l);
+              refrescarListaEmpleados();
+              guardarListaEmpleados();
+              renderLista();
+              marcarCambios();
+            }, true);
+          });
+        }
+      }
     }
     renderLista();
 
@@ -17568,7 +17694,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026112607', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121001', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
