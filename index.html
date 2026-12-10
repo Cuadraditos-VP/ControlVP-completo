@@ -7905,24 +7905,37 @@ function abrirPanelCajerosDia() {
         });
       });
     }
-    const asignadosDetalle = [];
+    // Primero el tablero que se está viendo; las copias guardadas (hoja de Jefes, otro turno) solo
+    // cuentan para quien no está en el tablero que se ve (antes un lugar viejo con otro turno
+    // hacía decir "en tablero T3" aunque en pantalla estuviera bien, caso Faisal 10/12).
+    const asignadosVista = [], asignadosCache = [];
     try {
       if (typeof capturarDatosActuales === 'function' && (modo === 'editable' || (modo === 'original' && (!originalBloqueado || !!edicionTrasDesbloqueoCierre)))) {
-        recolectarAsignadosConTurno(capturarDatosActuales(), asignadosDetalle);
+        recolectarAsignadosConTurno(capturarDatosActuales(), asignadosVista);
       } else {
-        recolectarAsignadosConTurno(editableData || originalData, asignadosDetalle);
+        recolectarAsignadosConTurno(modo === 'editable' ? (editableData || originalData) : (originalData || editableData), asignadosVista);
       }
       if (cacheFecha) {
         ['TARDE', 'NOCHE'].forEach(function (t) {
           if (cacheFecha[t] && cacheFecha[t].editable) {
-            recolectarAsignadosConTurno(cacheFecha[t].editable, asignadosDetalle);
+            recolectarAsignadosConTurno(cacheFecha[t].editable, asignadosCache);
           }
         });
       }
     } catch (e) {}
+    const claveAsig = function (nom) { return extraerLegajo(nom) || String(nom || '').trim().toUpperCase(); };
+    const enVista = new Set(asignadosVista.map(function (it) { return claveAsig(it.nom); }));
+    const asignadosDetalle = asignadosVista.concat(asignadosCache.filter(function (it) { return !enVista.has(claveAsig(it.nom)); }));
+    // Si en algún lugar está con el turno de la programación, no se lo marca
+    const conTurnoBien = new Set();
+    asignadosDetalle.forEach(function (it) {
+      const leg = extraerLegajo(it.nom);
+      if (leg && (it.turno || '').trim().toUpperCase() === (mapa[leg] || '').trim().toUpperCase()) conTurnoBien.add(leg);
+    });
 
     const vistosOtro = new Set();
     asignadosDetalle.forEach(function (it) {
+      if (conTurnoBien.has(extraerLegajo(it.nom))) return;
       const leg = extraerLegajo(it.nom);
       if (!leg || !mapa[leg]) return;
       const codProg = (mapa[leg] || '').trim().toUpperCase();
@@ -17694,7 +17707,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121001', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121002', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
