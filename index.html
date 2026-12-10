@@ -3874,16 +3874,33 @@
     if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
     return r.json();
   }
-  /** Meses a pedir a Cajeros: 2 antes y 2 después del mes actual (desde octubre 2026) */
+  /** Meses a pedir a Cajeros: el de hoy, el siguiente (para cruzar de mes) y el del tablero (desde octubre 2026).
+   *  Antes se pedían 5 meses cada vez; se achicó para cuidar el cupo diario de Firebase (a pedido de Guillermo, 10/12).
+   *  Los otros meses que ya estaban guardados en la PC se conservan sin volver a pedirlos. */
   function mesesACargarProg() {
     const hoy = new Date();
     const base = hoy.getFullYear() * 12 + hoy.getMonth();
+    const idx = [base, base + 1];
+    try {
+      const i = infoFechaTablero();
+      if (i) idx.push(i.anio * 12 + i.mes);
+    } catch (e) {}
     const out = [];
-    for (let i = base - 2; i <= base + 2; i++) {
-      if (i < 2026 * 12 + 9) continue;
+    idx.forEach(function (i) {
+      if (i < 2026 * 12 + 9) return;
+      if (out.some(function (x) { return x.mes === i % 12 && x.anio === Math.floor(i / 12); })) return;
       out.push({ mes: i % 12, anio: Math.floor(i / 12) });
-    }
+    });
     return out;
+  }
+  /** Meses que se conservan en la copia de la PC: 2 antes y 2 después del de hoy */
+  function mesProgSeConserva(key) {
+    const m = String(key || '').match(/^(\d{4})-(\d{2})$/);
+    if (!m) return false;
+    const i = parseInt(m[1], 10) * 12 + parseInt(m[2], 10) - 1;
+    const hoy = new Date();
+    const base = hoy.getFullYear() * 12 + hoy.getMonth();
+    return i >= base - 2 && i <= base + 2;
   }
 
   /* ===================================================================
@@ -4641,6 +4658,10 @@
         cjError = (e && (e.status === 403 || e.status === 401)) ? 'sin permiso' : 'sin conexión';
         keys.forEach(function (k) { if (anterior.meses[k] && anterior.meses[k].cj) meses[k].cj = anterior.meses[k].cj; });
       }
+      // Los meses que no se pidieron esta vez siguen con la copia anterior
+      Object.keys(anterior.meses || {}).forEach(function (k) {
+        if (!meses[k] && mesProgSeConserva(k) && !mesesACargarProg().some(function (x) { return claveMesProg(x.mes, x.anio) === k; })) meses[k] = anterior.meses[k];
+      });
       const cache = { actualizado: Date.now(), cjOk: cjOk, cjError: cjError, meses: meses };
       const cambio = JSON.stringify(anterior.meses) !== JSON.stringify(meses);
       try { localStorage.setItem(LS_PROG_CAJEROS, JSON.stringify(cache)); } catch (e) {}
@@ -4687,8 +4708,18 @@
     }, 300);
     // Programación de Cajeros: se vuelve a pedir como mucho cada 30 minutos (cuida el cupo diario de Firebase)
     let progUltimoPedido = Date.now();
+    let progFaltaPedida = '';
     function progRefrescarSiHaceRato() {
-      if (document.hidden || Date.now() - progUltimoPedido < 30 * 60 * 1000) return;
+      if (document.hidden) return;
+      // Si se pasó el tablero a un mes que no está en la PC, se pide enseguida (una sola vez por mes)
+      let falta = '';
+      try {
+        const i = infoFechaTablero();
+        const k = i ? claveMesProg(i.mes, i.anio) : '';
+        if (k && i.anio * 12 + i.mes >= 2026 * 12 + 9 && !PROG_CAJ[k] && k !== progFaltaPedida) falta = k;
+      } catch (e) {}
+      if (falta) progFaltaPedida = falta;
+      else if (Date.now() - progUltimoPedido < 30 * 60 * 1000) return;
       progUltimoPedido = Date.now();
       actualizarProgDesdeCajeros();
     }
@@ -6137,28 +6168,45 @@
   const DIAS_SEMANA_CARTEL = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   function actualizarCartelJefes() {
     let c = document.getElementById('cartelJefesCerrada');
-    let mostrar = false, fechaStr = '';
+    let tipo = '', fechaStr = '';
     try {
       fechaStr = (editableData && editableData.fecha) || (originalData && originalData.fecha) || '';
-      mostrar = modo === 'editable' && !!window.cvpTablero && !!fechaStr && !cvpTablero.diaHabilitado(fechaStr) &&
-        !cierreFinalActivo && !(typeof puedeOperarCabina === 'function' && puedeOperarCabina());
-    } catch (e) { mostrar = false; }
+      if (modo === 'editable' && !!window.cvpTablero && !!fechaStr && !cvpTablero.diaHabilitado(fechaStr) &&
+        !cierreFinalActivo && !(typeof puedeOperarCabina === 'function' && puedeOperarCabina())) tipo = 'cerrada';
+      // Cabina no registró el día de hoy (después de las 04:00): el jefe lo puede arrancar con 🆕
+      else if (typeof puedeArrancarDiaRecepcion === 'function' && puedeArrancarDiaRecepcion()) tipo = 'sinRegistro';
+    } catch (e) { tipo = ''; }
     const pls = document.querySelectorAll('#plantas .planta');
-    if (!mostrar || !pls.length) { if (c) c.style.display = 'none'; return; }
-    const d = parseFechaHistorial(fechaStr);
-    if (!d) { if (c) c.style.display = 'none'; return; }
+    const d = tipo === 'cerrada' ? parseFechaHistorial(fechaStr) : null;
+    if (!tipo || !pls.length || (tipo === 'cerrada' && !d)) { if (c) c.style.display = 'none'; return; }
     if (!c) {
       c = document.createElement('div');
       c.id = 'cartelJefesCerrada';
-      c.style.cssText = 'position:absolute;z-index:50;width:230px;background:#fff;border:3px solid #c62828;box-shadow:0 4px 12px rgba(0,0,0,.2);';
+      c.style.cssText = 'position:absolute;z-index:50;width:230px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.2);';
+      c.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.id === 'cartelArrancarDia') { try { arrancarDiaRecepcion(); } catch (e) {} setTimeout(actualizarCartelJefes, 300); }
+      });
       document.body.appendChild(c);
     }
-    const dd = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
-    const html = '<div style="background:#c62828;color:#fff;padding:8px 12px;font-size:0.95rem;font-weight:800;letter-spacing:.3px">🔒 HOJA JEFES CERRADA</div>' +
-      '<div style="padding:10px 12px 12px;color:#222">' +
-      '<div style="font-size:0.8rem">Se habilita el</div>' +
-      '<div style="font-size:1.25rem;font-weight:800;line-height:1.2;color:#c62828">' + DIAS_SEMANA_CARTEL[d.getDay()] + ' ' + dd + '<br>a las 04:00</div>' +
-      '<div style="margin-top:8px;font-size:0.75rem;line-height:1.35;color:#555">Hasta esa hora no se puede modificar nada. A las 04:00 se habilita sola, sin recargar.</div></div>';
+    let html;
+    if (tipo === 'cerrada') {
+      const dd = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+      c.style.border = '3px solid #c62828';
+      html = '<div style="background:#c62828;color:#fff;padding:8px 12px;font-size:0.95rem;font-weight:800;letter-spacing:.3px">🔒 HOJA JEFES CERRADA</div>' +
+        '<div style="padding:10px 12px 12px;color:#222">' +
+        '<div style="font-size:0.8rem">Se habilita el</div>' +
+        '<div style="font-size:1.25rem;font-weight:800;line-height:1.2;color:#c62828">' + DIAS_SEMANA_CARTEL[d.getDay()] + ' ' + dd + '<br>a las 04:00</div>' +
+        '<div style="margin-top:8px;font-size:0.75rem;line-height:1.35;color:#555">Hasta esa hora no se puede modificar nada. A las 04:00 se habilita sola, sin recargar.</div></div>';
+    } else {
+      let hoy = '';
+      try { hoy = fechaOperativaHoy(); } catch (e) {}
+      c.style.border = '3px solid #e65100';
+      html = '<div style="background:#e65100;color:#fff;padding:8px 12px;font-size:0.95rem;font-weight:800;letter-spacing:.3px">⚠ CABINA NO REGISTRÓ EL DÍA</div>' +
+        '<div style="padding:10px 12px 12px;color:#222">' +
+        (hoy ? '<div style="font-size:0.8rem;color:#555;margin-bottom:4px">' + hoy + '</div>' : '') +
+        '<div style="font-size:0.85rem;line-height:1.35">Si hace falta empezar a trabajar, arrancá el día vos (con lo que dejó Cabina, o vacío).</div>' +
+        '<button id="cartelArrancarDia" type="button" style="margin-top:10px;width:100%;padding:8px;background:#e65100;color:#fff;border:none;border-radius:0;font-weight:800;cursor:pointer">🆕 Arrancar el día</button></div>';
+    }
     if (c.innerHTML !== html) c.innerHTML = html;
     c.style.display = '';
     // A la derecha de la última planta (PLANTA BAJA); si no entra, abajo a la derecha de la pantalla
@@ -17767,7 +17815,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121003', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121004', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
