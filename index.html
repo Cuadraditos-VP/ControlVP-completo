@@ -6131,6 +6131,66 @@
     return !!(accesoLibre || !cierreFinalActivo);
   }
 
+  /* —— Cartel "Hoja JEFES cerrada hasta las 04:00" (a pedido de Guillermo, 10/12) ——
+   * En la hoja JEFES de un día, antes de las 04:00 de ese día, a quien no es de cabina (jefes, o sin
+   * sesión) se le muestra un cartel a la derecha de PLANTA BAJA. A las 04:00 se va solo. */
+  const DIAS_SEMANA_CARTEL = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  function actualizarCartelJefes() {
+    let c = document.getElementById('cartelJefesCerrada');
+    let mostrar = false, fechaStr = '';
+    try {
+      fechaStr = (editableData && editableData.fecha) || (originalData && originalData.fecha) || '';
+      mostrar = modo === 'editable' && !!window.cvpTablero && !!fechaStr && !cvpTablero.diaHabilitado(fechaStr) &&
+        !cierreFinalActivo && !(typeof puedeOperarCabina === 'function' && puedeOperarCabina());
+    } catch (e) { mostrar = false; }
+    const pls = document.querySelectorAll('#plantas .planta');
+    if (!mostrar || !pls.length) { if (c) c.style.display = 'none'; return; }
+    const d = parseFechaHistorial(fechaStr);
+    if (!d) { if (c) c.style.display = 'none'; return; }
+    if (!c) {
+      c = document.createElement('div');
+      c.id = 'cartelJefesCerrada';
+      c.style.cssText = 'position:absolute;z-index:50;width:230px;background:#fff;border:3px solid #c62828;box-shadow:0 4px 12px rgba(0,0,0,.2);';
+      document.body.appendChild(c);
+    }
+    const dd = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+    const html = '<div style="background:#c62828;color:#fff;padding:8px 12px;font-size:0.95rem;font-weight:800;letter-spacing:.3px">🔒 HOJA JEFES CERRADA</div>' +
+      '<div style="padding:10px 12px 12px;color:#222">' +
+      '<div style="font-size:0.8rem">Se habilita el</div>' +
+      '<div style="font-size:1.25rem;font-weight:800;line-height:1.2;color:#c62828">' + DIAS_SEMANA_CARTEL[d.getDay()] + ' ' + dd + '<br>a las 04:00</div>' +
+      '<div style="margin-top:8px;font-size:0.75rem;line-height:1.35;color:#555">Hasta esa hora no se puede modificar nada. A las 04:00 se habilita sola, sin recargar.</div></div>';
+    if (c.innerHTML !== html) c.innerHTML = html;
+    c.style.display = '';
+    // A la derecha de la última planta (PLANTA BAJA); si no entra, abajo a la derecha de la pantalla
+    let der = 0, arriba = Infinity;
+    pls.forEach(function (pl) { const r = pl.getBoundingClientRect(); if (r.right > der) der = r.right; if (r.top < arriba) arriba = r.top; });
+    const ancho = c.offsetWidth || 230;
+    if (der + 24 + ancho <= document.documentElement.clientWidth - 8) {
+      c.style.position = 'absolute';
+      c.style.left = (der + 24 + window.scrollX) + 'px';
+      c.style.top = (arriba + window.scrollY) + 'px';
+      c.style.right = c.style.bottom = '';
+    } else {
+      c.style.position = 'fixed';
+      c.style.left = c.style.top = '';
+      c.style.right = '12px';
+      c.style.bottom = '48px';
+    }
+  }
+  (function () {
+    let t = null;
+    function pronto() { clearTimeout(t); t = setTimeout(function () { try { actualizarCartelJefes(); } catch (e) {} }, 60); }
+    window.addEventListener('resize', pronto);
+    setInterval(pronto, 10000);
+    document.addEventListener('DOMContentLoaded', function () {
+      const pl = document.getElementById('plantas');
+      if (pl && window.MutationObserver) new MutationObserver(pronto).observe(pl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+      if (window.MutationObserver) new MutationObserver(pronto).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      pronto();
+    });
+    window.actualizarCartelJefesPronto = pronto;
+  })();
+
   function puedeEditarHorariosAhora() {
     if (!puedeVerHorariosAhora()) return false;
     return hojaJefesEditable();
@@ -17707,7 +17767,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121002', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121003', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
