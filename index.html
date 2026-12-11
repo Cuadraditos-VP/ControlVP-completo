@@ -3174,8 +3174,8 @@
       </div>
       <div class="top-row-turno">
         <div class="turno-nav">
-          <input type="text" id="turno-display" value="TARDE" readonly>
-          <span id="badge" class="badge badge-cabina">CABINA</span>
+          <input type="text" id="turno-display" value="TARDE" readonly title="Tocá para pasar a la otra (Tarde / Noche)" onclick="tocarEtiquetaTurno()">
+          <span id="badge" class="badge badge-cabina" title="Tocá para pasar a la otra hoja (Cabina / Jefes)" onclick="tocarEtiquetaHoja()">CABINA</span>
           <!-- indicador-borrador reemplazado por estado del botón 💾 -->
         </div>
       </div>
@@ -14008,6 +14008,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     } catch (e) { return null; }
   }
   function guardarSesion(s) {
+    if (s) { try { sessionStorage.setItem('tablero_ultimo_uso_v1', String(Date.now())); } catch (e) {} }
     const prev = sesionActual && sesionActual.user ? String(sesionActual.user) : '';
     sesionActual = s;
     try {
@@ -14025,6 +14026,54 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       }
     } catch (eA) {}
   }
+  /* —— Etiquetas de arriba: tocar TARDE/NOCHE alterna el turno; tocar CABINA/JEFES alterna la hoja (como las flechitas) —— */
+  function _hayVentanaEncima() {
+    return !!document.querySelector('.modal-overlay.show, .resumen-modal-overlay, #timelineOverlay');
+  }
+  function tocarEtiquetaTurno() {
+    if (_hayVentanaEncima()) return;
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+    if (typeof cambiarTurnoMismaFecha === 'function') cambiarTurnoMismaFecha();
+  }
+  function tocarEtiquetaHoja() {
+    if (_hayVentanaEncima()) return;
+    if (typeof toggleVista === 'function') toggleVista();
+  }
+
+  /* —— Sesión: se cierra sola a los 15 minutos sin usar la app (para todos) —— */
+  const SESION_INACTIVA_MS = 15 * 60 * 1000;
+  const SS_ULTIMO_USO = 'tablero_ultimo_uso_v1';
+  function marcarUsoSesion() {
+    try {
+      // Si ya pasaron los 15 min, primero se cierra (el toque no la revive)
+      const ult = Number(sessionStorage.getItem(SS_ULTIMO_USO) || 0);
+      if (ult && Date.now() - ult >= SESION_INACTIVA_MS && sesionActual && sesionActual.user) { revisarSesionInactiva(); return; }
+      sessionStorage.setItem(SS_ULTIMO_USO, String(Date.now()));
+    } catch (e) {}
+  }
+  function revisarSesionInactiva() {
+    try {
+      if (!sesionActual) cargarSesion();
+      if (!(sesionActual && sesionActual.user)) return;
+      const ult = Number(sessionStorage.getItem(SS_ULTIMO_USO) || 0);
+      if (!ult) { marcarUsoSesion(); return; }
+      if (Date.now() - ult < SESION_INACTIVA_MS) return;
+      const quien = String(sesionActual.user);
+      try { registrarAuditoria('logout_inactivo', 'Se cerró sola la sesión de ' + quien + ' (15 min sin uso)'); } catch (eA) {}
+      cerrarSesionUsuario();
+      setTimeout(function () {
+        try { mostrarRecuadroInfo('Se cerró la sesión de ' + quien + ' porque pasaron 15 minutos sin usar la app.', 'Sesión cerrada'); } catch (e) {}
+      }, 300);
+    } catch (e) {}
+  }
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+    document.addEventListener(ev, marcarUsoSesion, { capture: true, passive: true });
+  });
+  setInterval(revisarSesionInactiva, 30 * 1000);
+  setTimeout(revisarSesionInactiva, 1500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) revisarSesionInactiva(); });
+  window.addEventListener('focus', revisarSesionInactiva);
+
   function cerrarSesionUsuario() {
     guardarSesion(null);
     // Sin sesión → solo Jefes, solo lectura, y cartel de login
@@ -18046,7 +18095,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121110', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121111', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
