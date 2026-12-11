@@ -5858,7 +5858,9 @@
     }
     delete sel.dataset.toggleOrigVal;
     delete sel.dataset.toggleOrigClass;
-    sel.classList.remove('revelado-jefes', 'revelado-cabina', 'casillero-vacio-cierre');
+    sel.classList.remove('revelado-jefes', 'revelado-cabina');
+    // El casillero vacío ("—") vuelve a ser vacío solo si lo era antes de tocarlo (conserva el color del CT)
+    if (!(origClass && /\bcasillero-vacio-cierre\b/.test(origClass))) sel.classList.remove('casillero-vacio-cierre');
     sel.title = (sel.title || '')
       .replace(/\s*·\s*Jefes:.*/i, '')
       .replace(/\s*·\s*Cabina:.*/i, '')
@@ -17894,7 +17896,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121105', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121106', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
