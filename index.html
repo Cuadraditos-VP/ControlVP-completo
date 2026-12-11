@@ -5969,14 +5969,31 @@
   }
 
   /** Recuadro chico de aviso (reutiliza el estilo de los modales existentes). */
-  function mostrarRecuadroInfo(texto, titulo) {
+  /** alCerrar (opcional): se llama una vez al cerrar el aviso (×, clic afuera o Escape). */
+  function mostrarRecuadroInfo(texto, titulo, alCerrar) {
     try {
       const existente = document.getElementById('modal-info-rapido');
-      if (existente) existente.remove();
+      if (existente) { if (existente._cerrar) existente._cerrar(); else existente.remove(); }
       const overlay = document.createElement('div');
       overlay.id = 'modal-info-rapido';
       overlay.className = 'modal-overlay show';
-      overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
+      let cerrado = false;
+      const onEsc = function (e) {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cerrar();
+      };
+      const cerrar = function () {
+        if (cerrado) return;
+        cerrado = true;
+        document.removeEventListener('keydown', onEsc, true);
+        overlay.remove();
+        if (typeof alCerrar === 'function') { try { alCerrar(); } catch (eC) {} }
+      };
+      overlay._cerrar = cerrar;
+      document.addEventListener('keydown', onEsc, true);
+      overlay.onclick = function (e) { if (e.target === overlay) cerrar(); };
       const modal = document.createElement('div');
       modal.className = 'modal';
       modal.style.maxWidth = '320px';
@@ -5989,7 +6006,7 @@
       btnClose.type = 'button';
       btnClose.className = 'modal-close';
       btnClose.innerHTML = '&times;';
-      btnClose.onclick = function () { overlay.remove(); };
+      btnClose.onclick = cerrar;
       header.appendChild(span);
       header.appendChild(btnClose);
       const body = document.createElement('div');
@@ -6089,7 +6106,10 @@
               const ubicOtro = mapaUbicacionesPorNombre(otroInfo.data)[nomCNorm] || [];
               if (ubicOtro.length) {
                 const txt = 'Trabajó a la ' + (otroInfo.turno === 'NOCHE' ? 'noche' : 'tarde');
-                mostrarRecuadroInfo(txt);
+                // Al cerrar el aviso vuelve solo el nombre de Jefes (con su puntito)
+                mostrarRecuadroInfo(txt, null, function () {
+                  if (sel.classList.contains('revelado-cabina')) restaurarNombreToggleCierre(sel);
+                });
               }
             }
           }
@@ -17845,7 +17865,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121103', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121104', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
