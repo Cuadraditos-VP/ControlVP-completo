@@ -10081,13 +10081,20 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     if (!enInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // Si hay un panel abierto encima, no cambiar de hoja
       if (document.querySelector('.resumen-modal-overlay') || document.getElementById('timelineOverlay')) return;
+      // Con tope (a pedido de Guillermo): → solo de Cabina a Jefes, ← solo de Jefes a Cabina;
+      // ↑ solo de Tarde a Noche, ↓ solo de Noche a Tarde. Tocar las etiquetas sigue alternando.
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
+        const enJefes = (modo === 'editable');
+        if ((e.key === 'ArrowRight') === enJefes) return;   // ya está en el tope
         if (typeof toggleVista === 'function') toggleVista();
         return;
       }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
+        const tAct = String((document.getElementById('turno-display') || {}).value || 'TARDE').trim().toUpperCase();
+        const enNoche = (tAct === 'NOCHE');
+        if ((e.key === 'ArrowUp') === enNoche) return;   // ya está en el tope
         if (typeof cambiarTurnoMismaFecha === 'function') cambiarTurnoMismaFecha();
         return;
       }
@@ -18095,7 +18102,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121111', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121112', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
