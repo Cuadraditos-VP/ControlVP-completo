@@ -13848,8 +13848,121 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       return Array.isArray(arr) ? arr : [];
     } catch (e) { return []; }
   }
+  /** Guarda la lista y manda a Firebase lo que cambió (usuarios compartidos entre PCs y usuarios de Windows) */
   function guardarUsuarios(lista) {
+    const antes = cargarUsuarios();
     try { localStorage.setItem(LS_USUARIOS, JSON.stringify(lista || [])); } catch (e) {}
+    try { usuariosCvpCambiados(antes, lista || []); } catch (e) {}
+  }
+
+  /* —— Usuarios compartidos (Firebase de Cajeros, colección usuarios_cvp, un doc por usuario) ——
+   * La lista vale en todas las PCs y usuarios de Windows conectados con la invitación 🔗.
+   * Lo que se cambia acá queda pendiente hasta que se sube; mientras, no lo pisa lo que baja. */
+  const USR_COL = CAJ_FS_BASE + '/usuarios_cvp';
+  const LS_USR_PEND = 'tablero_usuarios_pend_v1';   // id → 'subir' | 'borrar'
+  const LS_USR_JUNTADO = 'tablero_usuarios_juntado_v1';  // ya se juntó la lista vieja de esta PC con Firebase
+  let _usrBajando = null;
+  function idUsuarioCvp(user) {
+    return String(user || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'u';
+  }
+  function usrPend() { try { return JSON.parse(localStorage.getItem(LS_USR_PEND) || '{}') || {}; } catch (e) { return {}; } }
+  function usrGrabarPend(p) { try { localStorage.setItem(LS_USR_PEND, JSON.stringify(p || {})); } catch (e) {} }
+  function usuariosCvpCambiados(antes, despues) {
+    const pend = usrPend();
+    const mapA = {}, mapD = {};
+    (antes || []).forEach(function (u) { mapA[idUsuarioCvp(u.user)] = JSON.stringify(u); });
+    (despues || []).forEach(function (u) { mapD[idUsuarioCvp(u.user)] = JSON.stringify(u); });
+    Object.keys(mapD).forEach(function (id) { if (mapA[id] !== mapD[id]) pend[id] = 'subir'; });
+    Object.keys(mapA).forEach(function (id) { if (!(id in mapD)) pend[id] = 'borrar'; });
+    usrGrabarPend(pend);
+    setTimeout(function () { sincronizarUsuariosCvp().catch(function () {}); }, 0);
+  }
+  async function usrSubirPendientes(tok) {
+    const pend = usrPend();
+    const lista = cargarUsuarios();
+    for (const id of Object.keys(pend)) {
+      const url = USR_COL + '/' + encodeURIComponent(id) + '?key=' + CAJ_FS_KEY;
+      let r;
+      if (pend[id] === 'borrar') {
+        r = await fetch(url, cajAuthOpts(tok, { method: 'DELETE' }));
+      } else {
+        const u = lista.find(function (x) { return idUsuarioCvp(x.user) === id; });
+        if (!u) { delete pend[id]; continue; }
+        r = await fetch(url, cajAuthOpts(tok, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: {
+            datos: { stringValue: JSON.stringify(u) },
+            por: { stringValue: (sesionActual && sesionActual.user) ? String(sesionActual.user) : '' }
+          } })
+        }));
+      }
+      if (!r.ok && r.status !== 404) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      delete pend[id];
+      usrGrabarPend(pend);
+    }
+  }
+  /** Sube lo pendiente y baja la lista de Firebase. Sin conexión con Cajeros no hace nada. */
+  function sincronizarUsuariosCvp() {
+    if (_usrBajando) return _usrBajando;
+    _usrBajando = (async function () {
+      if (typeof cajConectado !== 'function' || !cajConectado()) return false;
+      const tok = await cajToken(false);
+      if (!tok) return false;
+      const r = await fetch(USR_COL + '?pageSize=300&key=' + CAJ_FS_KEY, cajAuthOpts(tok, { cache: 'no-store' }));
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      const d = await r.json();
+      const remotos = [];
+      (d.documents || []).forEach(function (doc) {
+        try {
+          const u = JSON.parse(doc.fields.datos.stringValue);
+          if (u && u.user) remotos.push(u);
+        } catch (e) {}
+      });
+      const pend = usrPend();
+      const local = cargarUsuarios();
+      if (!localStorage.getItem(LS_USR_JUNTADO)) {
+        // Primera vez: los usuarios que esta PC tenía y Firebase no, se suben
+        const idsR = {};
+        remotos.forEach(function (u) { idsR[idUsuarioCvp(u.user)] = 1; });
+        local.forEach(function (u) { const id = idUsuarioCvp(u.user); if (!idsR[id] && !pend[id]) pend[id] = 'subir'; });
+        usrGrabarPend(pend);
+      }
+      // Lo de Firebase manda, salvo lo que esta PC todavía no subió
+      const res = remotos.filter(function (u) { return !pend[idUsuarioCvp(u.user)]; });
+      local.forEach(function (u) { if (pend[idUsuarioCvp(u.user)] === 'subir') res.push(u); });
+      res.sort(function (a, b) { return String(a.user).localeCompare(String(b.user), 'es'); });
+      try { localStorage.setItem(LS_USUARIOS, JSON.stringify(res)); } catch (e) {}
+      await usrSubirPendientes(tok);
+      localStorage.setItem(LS_USR_JUNTADO, '1');
+      return true;
+    })().finally(function () { _usrBajando = null; });
+    return _usrBajando;
+  }
+  /** Antes de pedir clave: traer la lista al día (sin esperar más de 4 s) */
+  async function usuariosAlDia() {
+    try {
+      await Promise.race([sincronizarUsuariosCvp(), new Promise(function (res) { setTimeout(res, 4000); })]);
+    } catch (e) { console.warn('Usuarios compartidos:', e); }
+  }
+  setTimeout(function () { sincronizarUsuariosCvp().catch(function (e) { console.warn('Usuarios compartidos:', e); }); }, 3000);
+  setInterval(function () {
+    if (document.hidden) return;
+    sincronizarUsuariosCvp().catch(function () {});
+  }, 60000);
+
+  /** Huella de la clave (SHA-256 con el usuario). Las viejas ("h…") se siguen aceptando y se cambian al entrar. */
+  async function hashClaveCvp(user, pass) {
+    try {
+      const txt = 'cvp|' + String(user || '').trim().toLowerCase() + '|' + String(pass || '');
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+      return 's1:' + Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    } catch (e) { return hashClaveSimple(pass); }
+  }
+  async function claveCorrecta(u, pass) {
+    const h = String((u && u.hash) || '');
+    if (h.indexOf('s1:') === 0) return h === await hashClaveCvp(u.user, pass);
+    return h === hashClaveSimple(pass);
   }
   function cargarSesion() {
     try {
@@ -14107,6 +14220,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       return true;
     }
 
+    await usuariosAlDia();
     const lista = cargarUsuarios();
     const found = lista.find(function (u) {
       return (u.user || '').toLowerCase() === user.toLowerCase();
@@ -14115,14 +14229,19 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       alert('❌ Usuario o clave incorrectos.');
       return false;
     }
-    if (found.hash !== hashClaveSimple(pass)) {
+    if (!(await claveCorrecta(found, pass))) {
       alert('❌ Usuario o clave incorrectos.');
       return false;
+    }
+    if (!found.mustChange && String(found.hash || '').indexOf('s1:') !== 0) {
+      // Huella vieja: se pasa a la nueva (más segura) sin pedir nada
+      found.hash = await hashClaveCvp(found.user, pass);
+      guardarUsuarios(lista);
     }
     if (found.mustChange) {
       const nueva = await promptCambioClave(found.user);
       if (!nueva) return false;
-      found.hash = hashClaveSimple(nueva);
+      found.hash = await hashClaveCvp(found.user, nueva);
       found.mustChange = false;
       found.changedAt = new Date().toISOString();
       guardarUsuarios(lista);
@@ -14346,14 +14465,15 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
         const bReset = document.createElement('button');
         bReset.textContent = 'Reset clave';
         bReset.title = 'Asignar nueva clave temporal';
-        bReset.onclick = function () {
+        bReset.onclick = async function () {
           const np = prompt('Nueva clave temporal para ' + u.user + ':');
           if (np === null || !String(np).trim()) return;
           if (String(np).trim().length < 4) { alert('Mínimo 4 caracteres.'); return; }
+          const nuevaH = await hashClaveCvp(u.user, String(np).trim());
           const all = cargarUsuarios();
           const t = all.find(function (x) { return x.user === u.user; });
           if (t) {
-            t.hash = hashClaveSimple(String(np).trim());
+            t.hash = nuevaH;
             t.mustChange = true;
             guardarUsuarios(all);
             renderU();
@@ -14374,21 +14494,23 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
         listaDiv.appendChild(row);
       });
     }
-    modal.querySelector('#guAdd').onclick = function () {
+    modal.querySelector('#guAdd').onclick = async function () {
       const user = (modal.querySelector('#guUser').value || '').trim();
       const pass = (modal.querySelector('#guPass').value || '').trim();
       if (!user) { alert('Indicá un nombre de usuario.'); return; }
       if (user.toLowerCase() === 'admin') { alert('El nombre "admin" está reservado.'); return; }
       if (pass.length < 4) { alert('Clave temporal: mínimo 4 caracteres.'); return; }
+      await usuariosAlDia();
+      const hashNuevo = await hashClaveCvp(user, pass);
       const lista = cargarUsuarios();
-      if (lista.some(function (u) { return u.user.toLowerCase() === user.toLowerCase(); })) {
+      if (lista.some(function (u) { return u.user.toLowerCase() === user.toLowerCase() || idUsuarioCvp(u.user) === idUsuarioCvp(user); })) {
         alert('Ese usuario ya existe.');
         return;
       }
       const puedeCabina = !!(modal.querySelector('#guCierre') && modal.querySelector('#guCierre').checked);
       lista.push({
         user: user,
-        hash: hashClaveSimple(pass),
+        hash: hashNuevo,
         mustChange: true,
         puedeCabina: puedeCabina,
         puedeCierreFinal: puedeCabina,
@@ -14402,7 +14524,21 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       alert('✅ Usuario "' + user + '" creado.\nClave temporal: la que ingresaste.\nAl primer ingreso deberá cambiarla.' +
         (puedeCabina ? '\nPermiso: cabina (nuevo registro + cierre final).' : '\nSin permiso de cabina.'));
     };
+    // Aviso de dónde valen los usuarios
+    const notaComp = document.createElement('p');
+    notaComp.style.cssText = 'font-size:0.8rem;margin:8px 0 0;';
+    const conectadoUsr = (typeof cajConectado === 'function' && cajConectado());
+    notaComp.style.color = conectadoUsr ? '#1e5a3a' : '#b26a00';
+    notaComp.textContent = conectadoUsr
+      ? '🔗 Compartidos: valen en todas las PCs y usuarios de Windows conectados a Cajeros.'
+      : '⚠ Esta PC no está conectada a Cajeros (🔗): los usuarios quedan solo acá.';
+    body.appendChild(notaComp);
     renderU();
+    sincronizarUsuariosCvp().then(function () { if (document.body.contains(listaDiv)) renderU(); })
+      .catch(function (e) {
+        notaComp.style.color = '#b00020';
+        notaComp.textContent = '⚠ No se pudo traer la lista compartida (' + ((e && e.status === 403) ? 'falta permiso en Firebase' : 'sin conexión') + '). Lo que cambies se manda cuando se pueda.';
+      });
   }
 
   // Restaurar badge al cargar
@@ -17896,7 +18032,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121106', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121107', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
