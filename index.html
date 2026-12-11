@@ -10190,9 +10190,9 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
   let modo = 'original';
   let editableData = null;
   let originalBloqueado = false;
-  /** Tras registrar, Cabina no se puede ver hasta clave 1318. Luego navegación libre. */
+  /** Tras registrar, Cabina no se puede ver hasta clave de admin. Luego navegación libre. */
   let accesoLibre = true;
-  /** Cierre final de la fecha: todas las hojas bloqueadas hasta 1318 */
+  /** Cierre final de la fecha: todas las hojas bloqueadas hasta clave de admin */
   let cierreFinalActivo = false;
   /** Tras 🔓 de un cierre final: permite editar Cabina y Jefes de nuevo */
   let edicionTrasDesbloqueoCierre = false;
@@ -13681,9 +13681,28 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
   }
 
   // —— Usuarios y privilegios ——
-  // Admin maestro: clave 1318 (solo vos).
+  // Admin maestro: clave del administrador (solo vos). En el código va solo su huella (PBKDF2 lenta):
+  // la clave se compara sin mayúsculas, espacios, guiones ni puntos. Para cambiarla, otra huella acá.
   // Usuarios: los creás vos; clave inicial obligatoria a cambiar en el primer ingreso.
-  const CLAVE_ADMIN_MAESTRO = '1318';
+  const HUELLA_ADMIN = '529b4723bb0b2bc969fa82569228273ff0a4862259dddeb84981ce4100fa5895';
+  function normClaveAdmin(c) { return String(c || '').toLowerCase().replace(/[\s\-_.]+/g, ''); }
+  const _cacheClaveAdmin = {};
+  /** ¿Es la clave del administrador? (tarda un momento a propósito) */
+  async function esClaveAdmin(clave) {
+    const k = normClaveAdmin(clave);
+    if (k.length < 4) return false;
+    if (k in _cacheClaveAdmin) return _cacheClaveAdmin[k];
+    let ok = false;
+    try {
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(k), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256',
+        salt: new TextEncoder().encode('controlvp-admin-v1'), iterations: 300000 }, base, 256);
+      const hex = Array.from(new Uint8Array(bits)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      ok = (hex === HUELLA_ADMIN);
+    } catch (e) { ok = false; }
+    _cacheClaveAdmin[k] = ok;
+    return ok;
+  }
   const LS_USUARIOS = 'tablero_usuarios_v1';
   const SS_SESION = 'tablero_sesion_v1';
   const LS_AUDITORIA = 'tablero_auditoria_v1';
@@ -14176,12 +14195,12 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       document.body.appendChild(overlay);
       const p1 = modal.querySelector('#npass1');
       const p2 = modal.querySelector('#npass2');
-      modal.querySelector('#npassOk').onclick = function () {
+      modal.querySelector('#npassOk').onclick = async function () {
         const a = p1.value || '';
         const b = p2.value || '';
         if (a.length < 4) { alert('La clave debe tener al menos 4 caracteres.'); return; }
         if (a !== b) { alert('Las claves no coinciden.'); return; }
-        if (a.trim() === CLAVE_ADMIN_MAESTRO) { alert('Elegí otra clave, esa no está disponible.'); return; }
+        if (await esClaveAdmin(a)) { alert('Elegí otra clave, esa no está disponible.'); return; }
         overlay.remove();
         resolve(a);
       };
@@ -14193,7 +14212,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
   }
 
   /**
-   * Exige privilegio: sesión activa de usuario autorizado, o admin 1318.
+   * Exige privilegio: sesión activa de usuario autorizado, o clave de admin.
    * Usado en operaciones restringidas (sorteo, lista, cierre, nuevo, desbloquear…).
    * Devuelve Promise<boolean>
    */
@@ -14206,15 +14225,8 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     const user = (datos.user || '').trim();
     const pass = String(datos.pass || '');
 
-    // Admin maestro: usuario vacío o "admin" + 1318, o solo 1318 en clave con usuario admin
-    if (pass.trim() === CLAVE_ADMIN_MAESTRO &&
-        (!user || user.toLowerCase() === 'admin' || user === CLAVE_ADMIN_MAESTRO)) {
-      window._aplicarVistaRolPendiente = true;
-      guardarSesion({ user: 'admin', esAdmin: true, puedeCierreFinal: true, ts: Date.now() });
-      return true;
-    }
-    // También aceptar solo clave 1318 si dejaron usuario vacío
-    if (!user && pass.trim() === CLAVE_ADMIN_MAESTRO) {
+    // Admin maestro: usuario vacío o "admin" + clave del administrador
+    if ((!user || user.toLowerCase() === 'admin') && await esClaveAdmin(pass)) {
       window._aplicarVistaRolPendiente = true;
       guardarSesion({ user: 'admin', esAdmin: true, puedeCierreFinal: true, ts: Date.now() });
       return true;
@@ -14260,7 +14272,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
   }
 
   /**
-   * Solo administrador (sesión admin o login con 1318).
+   * Solo administrador (sesión admin o clave de admin).
    * Usado para: lista de empleados, exportar/importar respaldo, gestionar usuarios.
    */
   async function exigirAdmin(mensaje) {
@@ -14277,12 +14289,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     if (!datos) return false;
     const user = (datos.user || '').trim();
     const pass = String(datos.pass || '');
-    if (pass.trim() === CLAVE_ADMIN_MAESTRO &&
-        (!user || user.toLowerCase() === 'admin' || user === CLAVE_ADMIN_MAESTRO)) {
-      guardarSesion({ user: 'admin', esAdmin: true, puedeCierreFinal: true, ts: Date.now() });
-      return true;
-    }
-    if (!user && pass.trim() === CLAVE_ADMIN_MAESTRO) {
+    if ((!user || user.toLowerCase() === 'admin') && await esClaveAdmin(pass)) {
       guardarSesion({ user: 'admin', esAdmin: true, puedeCierreFinal: true, ts: Date.now() });
       return true;
     }
@@ -14291,17 +14298,11 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return false;
   }
 
-  /** Compatibilidad: operaciones que antes pedían 1318 ahora usan privilegio/sesión */
+  /** Compatibilidad: operaciones que antes pedían la clave de admin ahora usan privilegio/sesión */
   function pedirClave1318(mensaje) {
     // Versión síncrona de respaldo — preferir exigirPrivilegio / exigirAdmin
     if (hayPrivilegioActivo()) return true;
-    const clave = prompt(mensaje || 'Ingresá tu clave de autorización (o usá 👤 para iniciar sesión):');
-    if (clave === null) return false;
-    if (clave.trim() === CLAVE_ADMIN_MAESTRO) {
-      guardarSesion({ user: 'admin', esAdmin: true, puedeCierreFinal: true, ts: Date.now() });
-      return true;
-    }
-    alert('❌ No autorizado.\nSi tenés usuario, usá el botón 👤 para iniciar sesión.');
+    alert('❌ No autorizado.\nUsá el botón 👤 para iniciar sesión.');
     return false;
   }
 
@@ -14376,7 +14377,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     bAdmin.style.background = '#4a148c';
     bAdmin.textContent = 'Gestionar usuarios';
     bAdmin.onclick = async function () {
-      // Solo con 1318 explícito o sesión admin
+      // Solo con la clave de admin o sesión admin
       if (sesionActual && sesionActual.esAdmin) {
         overlay.remove();
         abrirGestionUsuarios();
@@ -14384,7 +14385,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       }
       const clave = prompt('Confirmá con tu clave de administrador:');
       if (clave === null) return;
-      if (clave.trim() !== CLAVE_ADMIN_MAESTRO) {
+      if (!(await esClaveAdmin(clave))) {
         alert('❌ No autorizado.');
         return;
       }
@@ -16382,10 +16383,10 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     }
   }
 
-  function borrarFechaDelHistorial(gIdx) {
-    const clave = prompt('Ingresá la clave de autorización para borrar esta fecha:');
+  async function borrarFechaDelHistorial(gIdx) {
+    const clave = prompt('Ingresá la clave de administrador para borrar esta fecha:');
     if (clave === null) return;
-    if (clave.trim() !== '1318') {
+    if (!(await esClaveAdmin(clave))) {
       alert('❌ Clave incorrecta. No se borró el registro.');
       return;
     }
@@ -18032,7 +18033,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121107', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121108', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
