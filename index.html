@@ -988,6 +988,10 @@
       cursor: default;
     }
     .marca-caja-cod:empty { display: none; }
+    /* ⇄ con explicación: se toca para verla (por encima del clic de cierre final) */
+    .marca-cambio.con-destino { cursor: pointer; position: relative; z-index: 6; }
+    .marca-cambio-destino { position: relative; z-index: 6; cursor: pointer !important; }
+    .marca-cambio-destino[hidden] { display: none !important; }
     /* Texto chiquito junto al ⇄ en CABINA: a qué caja pasó según Jefes (o que no estuvo) */
     .marca-cambio-destino {
       flex-shrink: 0;
@@ -10443,18 +10447,25 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     }).join(' ');
   }
 
+  /** Hoja Cabina: casilleros con la explicación del ⇄ abierta (pIdx-sIdx-fIdx), para que no se cierre al redibujar */
+  const destinosAbiertosCabina = new Set();
+
   /** Mapa nombre → lista de ubicaciones {pIdx,sIdx,fIdx,turno} donde aparece en el data dado */
   function mapaUbicacionesPorNombre(data) {
     const map = {};
     if (!data || !data.plantas) return map;
     data.plantas.forEach(function (planta, pIdx) {
       (planta.secciones || []).forEach(function (sec, sIdx) {
+        // El turno de un renglón sin CT propio es el del renglón de arriba (hereda)
+        let ctHeredado = '';
         (sec.filas || []).forEach(function (fila, fIdx) {
+          const ctFila = String((fila && fila.turno) || '').trim().toUpperCase();
+          if (ctFila) ctHeredado = ctFila;
           const n = normalizarNombreCelda(fila && fila.nombre);
           if (!n) return;
           (map[n] = map[n] || []).push({
             pIdx: pIdx, sIdx: sIdx, fIdx: fIdx,
-            turno: String((fila && fila.turno) || '').trim().toUpperCase()
+            turno: ctHeredado
           });
         });
       });
@@ -11682,7 +11693,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
             // ¿A qué caja pasó este cajero según Jefes? (o si dejó de estar)
             if (nomFila && ubicacionesJefes) {
               const ubics = ubicacionesJefes[nomFila] || [];
-              const ctOriginal = String(turnoActual || '').trim().toUpperCase();
+              const ctOriginal = String(turnoEfectivoFilaLocal || turnoActual || '').trim().toUpperCase();
               const mismaPos = ubics.find(function (u) {
                 return u.pIdx === pIdx && u.sIdx === sIdx && u.fIdx === fIdx;
               });
@@ -11728,10 +11739,26 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
             marca.title = tituloMarca;
             nomWrap.appendChild(marca);
             if (destinoTxt) {
+              // La explicación queda escondida: aparece/desaparece tocando las flechitas
               const destinoSpan = document.createElement('span');
               destinoSpan.className = 'marca-cambio-destino';
               destinoSpan.textContent = destinoTxt;
               destinoSpan.title = tituloMarca;
+              const claveDest = pIdx + '-' + sIdx + '-' + fIdx;
+              destinoSpan.hidden = !destinosAbiertosCabina.has(claveDest);
+              marca.classList.add('con-destino');
+              marca.title = tituloMarca + ' · Tocá para ver/ocultar';
+              const alternarDestino = function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                destinoSpan.hidden = !destinoSpan.hidden;
+                if (destinoSpan.hidden) destinosAbiertosCabina.delete(claveDest);
+                else destinosAbiertosCabina.add(claveDest);
+              };
+              marca.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+              marca.addEventListener('click', alternarDestino);
+              destinoSpan.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+              destinoSpan.addEventListener('click', alternarDestino);
               nomWrap.appendChild(destinoSpan);
             }
           }
@@ -17815,7 +17842,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121004', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121102', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
