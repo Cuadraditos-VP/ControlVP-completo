@@ -10449,12 +10449,16 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     if (!data || !data.plantas) return map;
     data.plantas.forEach(function (planta, pIdx) {
       (planta.secciones || []).forEach(function (sec, sIdx) {
+        // El turno de un renglón sin CT propio es el del renglón de arriba (hereda)
+        let ctHeredado = '';
         (sec.filas || []).forEach(function (fila, fIdx) {
+          const ctFila = String((fila && fila.turno) || '').trim().toUpperCase();
+          if (ctFila) ctHeredado = ctFila;
           const n = normalizarNombreCelda(fila && fila.nombre);
           if (!n) return;
           (map[n] = map[n] || []).push({
             pIdx: pIdx, sIdx: sIdx, fIdx: fIdx,
-            turno: String((fila && fila.turno) || '').trim().toUpperCase()
+            turno: ctHeredado
           });
         });
       });
@@ -11682,7 +11686,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
             // ¿A qué caja pasó este cajero según Jefes? (o si dejó de estar)
             if (nomFila && ubicacionesJefes) {
               const ubics = ubicacionesJefes[nomFila] || [];
-              const ctOriginal = String(turnoActual || '').trim().toUpperCase();
+              const ctOriginal = String(turnoEfectivoFilaLocal || turnoActual || '').trim().toUpperCase();
               const mismaPos = ubics.find(function (u) {
                 return u.pIdx === pIdx && u.sIdx === sIdx && u.fIdx === fIdx;
               });
@@ -17815,7 +17819,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121004', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121101', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
