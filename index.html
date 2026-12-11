@@ -3415,7 +3415,7 @@
     'TE': { bg: '#ddc7eb', fg: '#37005c', fgNombre: '#37005c', slot: '#b27ac2' },
     'TP': { bg: '#e0f7fa', fg: '#00838f', fgNombre: '#00838f', slot: '#00acc1' },
     'IN': { bg: '#fbe9e7', fg: '#d84315', fgNombre: '#d84315', slot: '#ff7043' },
-    'N':  { bg: '#cfcfcf', fg: '#000000', fgNombre: '#000000', slot: '#adadae' },
+    'N':  { bg: '#d4d4d4', fg: '#000000', fgNombre: '#000000', slot: '#d4d4d4' },
     'E':  { bg: '#b4e9b8', fg: '#07360a', fgNombre: '#07360a', slot: '#7cb17f' },
     'E1': { bg: '#e0f7f5', fg: '#00695c', fgNombre: '#00695c', slot: '#26a69a' },
     'X':  { bg: '#ddc8ea', fg: '#331244', fgNombre: '#331244', slot: '#a275ae' },
@@ -18046,7 +18046,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121109', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121110', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
