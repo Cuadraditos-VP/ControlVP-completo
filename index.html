@@ -5799,8 +5799,33 @@
   }
 
   /** Restaura el valor “base” del casillero tras un toggle de cierre final */
+  /** Jefes: casillero mostrando a Cabina en gris que vuelve solo (3 s, tocar en otro lado o Escape) */
+  let _vueltaSola = null;
+  function cancelarVueltaSola() {
+    if (!_vueltaSola) return;
+    clearTimeout(_vueltaSola.timer);
+    document.removeEventListener('pointerdown', _vueltaSola.alTocar, true);
+    _vueltaSola = null;
+  }
+  function programarVueltaSola(sel) {
+    cancelarVueltaSola();
+    const volver = function () {
+      cancelarVueltaSola();
+      if (sel.classList.contains('revelado-cabina')) restaurarNombreToggleCierre(sel);
+    };
+    const alTocar = function (e) {
+      // Tocar la misma celda lo maneja el propio clic (vuelve igual)
+      const wrap = sel.closest('.nombre-wrap');
+      if (wrap && wrap.contains(e.target)) return;
+      volver();
+    };
+    _vueltaSola = { sel: sel, alTocar: alTocar, timer: setTimeout(volver, 3000) };
+    document.addEventListener('pointerdown', alTocar, true);
+  }
+
   function restaurarNombreToggleCierre(sel) {
     if (!sel) return;
+    if (_vueltaSola && _vueltaSola.sel === sel) cancelarVueltaSola();
     detenerTitilarCasillero();
     const origVal = sel.dataset.toggleOrigVal;
     const origClass = sel.dataset.toggleOrigClass;
@@ -6088,6 +6113,7 @@
         o.textContent = nomC;
         sel.appendChild(o);
       }
+      let conAviso = false;
       // ¿Dónde quedó, según Jefes, el cajero que Cabina había puesto en esta caja?
       if (nomC && typeof normalizarNombreCelda === 'function' && typeof mapaUbicacionesPorNombre === 'function') {
         try {
@@ -6107,6 +6133,7 @@
               if (ubicOtro.length) {
                 const txt = 'Trabajó a la ' + (otroInfo.turno === 'NOCHE' ? 'noche' : 'tarde');
                 // Al cerrar el aviso vuelve solo el nombre de Jefes (con su puntito)
+                conAviso = true;
                 mostrarRecuadroInfo(txt, null, function () {
                   if (sel.classList.contains('revelado-cabina')) restaurarNombreToggleCierre(sel);
                 });
@@ -6150,6 +6177,8 @@
         }
         sel.title = 'Cabina (original): ' + nomC + ' (no vigente tras el cierre)';
       }
+      // Sin aviso: vuelve sola a los 3 s, o antes tocando en otro lado o con Escape
+      if (!conAviso) programarVueltaSola(sel);
     }
   }
 
@@ -16810,7 +16839,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     window._escRevelarJefesBound = true;
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
-      const hay = document.querySelector('select.nombre-select.revelado-jefes');
+      const hay = document.querySelector('select.nombre-select.revelado-jefes, select.nombre-select.revelado-cabina');
       if (!hay) return;
       // Si hay combo flotante abierto, que lo maneje el combo primero
       const panel = document.getElementById('combo-flotante');
@@ -17865,7 +17894,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121104', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121105', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
