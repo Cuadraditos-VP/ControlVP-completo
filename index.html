@@ -609,9 +609,9 @@
 
     .btn-full   { background: #2c4f66; }
     .btn-toggle { background: #5c4033; }
-    /* Etiquetas TARDE/NOCHE y CABINA/JEFES: flechita común del mouse (nunca el palito de escribir) */
+    /* Etiquetas TARDE/NOCHE y CABINA/JEFES: manito al pasar el mouse (se tocan; nunca el palito de escribir) */
     #turno-display, #badge, .top-row-turno #turno-display {
-      cursor: default !important;
+      cursor: pointer !important;
       caret-color: transparent;
       user-select: none;
       -webkit-user-select: none;
@@ -18110,7 +18110,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121113', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121114', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
