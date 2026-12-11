@@ -3571,6 +3571,18 @@
     aplicarColoresCTPersonalizados();
     abrirPanelColoresCT();
   }
+  /** Copia los colores de CT que se ven en esta PC (para pasarlos a Claude y dejarlos de fábrica) */
+  function copiarColoresCT(btn) {
+    const out = {};
+    Object.keys(CT_COLORES_DEFAULT).forEach(function (cod) { out[cod] = colorCTEfectivo(cod); });
+    let fondos = {};
+    try { fondos = Object.assign({}, FONDOS_DEFAULT, cargarFondos()); } catch (e) {}
+    const txt = 'Colores CT: ' + JSON.stringify(out) + '\nFondos: ' + JSON.stringify(fondos);
+    const listo = function () { if (btn) { btn.textContent = '✓ Copiado: pegalo en el chat'; setTimeout(function () { btn.textContent = '📋 Copiar mis colores'; }, 3000); } };
+    try {
+      navigator.clipboard.writeText(txt).then(listo, function () { prompt('Copiá este texto:', txt); });
+    } catch (e) { prompt('Copiá este texto:', txt); }
+  }
   function resetTodosColoresCT() {
     if (!confirm('¿Restablecer todos los colores de CT?')) return;
     guardarColoresCT({});
@@ -3662,7 +3674,8 @@
       html += '</div></div>';
     });
     html += '</div>';
-    html += '<div style="margin-top:12px"><button type="button" class="btn" style="background:#8b2e2e;min-width:auto;padding:6px 12px;font-size:0.85rem" onclick="resetTodosColoresCT()">Restablecer todos</button></div>';
+    html += '<div style="margin-top:12px"><button type="button" class="btn" style="background:#8b2e2e;min-width:auto;padding:6px 12px;font-size:0.85rem" onclick="resetTodosColoresCT()">Restablecer todos</button>' +
+      ' <button type="button" class="btn" style="background:#455a64;min-width:auto;padding:6px 12px;font-size:0.85rem" onclick="copiarColoresCT(this)">📋 Copiar mis colores</button></div>';
     body.innerHTML = html;
     panel.classList.add('visible');
   }
@@ -18033,7 +18046,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121108', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121109', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
