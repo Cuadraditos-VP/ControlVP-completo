@@ -11710,8 +11710,11 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
                 if (dest.turno && dest.turno !== ctOriginal) {
                   destinoTxt = etiq + ' de ' + dest.turno;
                   tituloMarca = 'Según Jefes, pasó a ' + etiq + ' con turno ' + dest.turno;
+                } else if (etiq) {
+                  // Cambió de caja con el mismo CT: solo la caja (se ve tocando las flechitas)
+                  destinoTxt = etiq;
+                  tituloMarca = 'Según Jefes, pasó a ' + etiq + ' (mismo turno)';
                 }
-                // Cambió de caja pero mismo CT: no se aclara nada
               } else {
                 // No está en Jefes de este turno: ¿pasó al otro turno (TARDE↔NOCHE)?
                 let cruceDeTurno = null;
@@ -17842,7 +17845,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121102', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026121103', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
