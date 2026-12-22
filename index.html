@@ -3074,6 +3074,14 @@
   .top-bar .controles.herr-abierta .btn-cierre { opacity: 0.85; }
   .top-bar .controles.herr-abierta .btn:hover:not(:disabled):not(.btn-disabled)::before { background: #e3edf5; }
   .top-bar .controles.herr-abierta .btn:disabled::before, .top-bar .controles.herr-abierta .btn.btn-disabled::before { color: #777; }
+  /* Numerito de cajeros que faltan programar */
+  .top-bar .controles.herr-abierta .btn[data-faltan]::after {
+    content: attr(data-faltan); position: absolute; right: calc(100% + 10px); top: 6px; box-sizing: border-box;
+    min-width: 28px; height: 22px; padding: 0 7px; border-radius: 11px;
+    display: flex; align-items: center; justify-content: center;
+    background: #c62828; color: #ffffff; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 0.82rem; font-weight: 700;
+  }
+  .top-bar .controles.herr-abierta .btn[data-faltan="✓"]::after { background: #2e7d32; }
   .herr-cabecera {
     position: sticky; top: 0; z-index: 2;
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -6562,8 +6570,9 @@
   /**
    * Nombres ya colocados en el tablero de la fecha actual,
    * contemplando TARDE + NOCHE y Cabina + Jefes (cache + datos vivos + historial).
+   * soloLeer: no toca la pantalla (capturarDatosActuales deshace los nombres revelados).
    */
-  function obtenerNombresYaProgramadosEnFecha() {
+  function obtenerNombresYaProgramadosEnFecha(soloLeer) {
     const s = new Set();
     function sumar(data) {
       if (!data || !data.plantas) return;
@@ -6580,7 +6589,7 @@
     }
     // 1) Datos en memoria del tablero actual
     try {
-      if (typeof capturarDatosActuales === 'function') {
+      if (!soloLeer && typeof capturarDatosActuales === 'function') {
         // Siempre intentar capturar lo visible (Cabina o Jefes)
         sumar(capturarDatosActuales());
       }
@@ -6594,7 +6603,7 @@
         const tit = (span && span.textContent || '').trim().toUpperCase();
         if (tit === 'CAJA CENTRAL' || tit === 'NOVEDADES') return;
         secEl.querySelectorAll('select.nombre-select').forEach(function (sel) {
-          const n = (sel.value || '').trim();
+          const n = ((sel.dataset.toggleOrigVal !== undefined ? sel.dataset.toggleOrigVal : sel.value) || '').trim();
           if (n) s.add(n);
         });
       });
@@ -8029,6 +8038,53 @@
     panel.classList.add('visible');
   }
 
+  /** Códigos de la Programación que corresponden a cada turno del tablero */
+  function codigosCajerosDelTurno(turno) {
+    return (turno === 'NOCHE')
+      ? { 'N':1, 'E1':1, 'E':1, 'X':1, 'NP':1 }
+      : { 'MD':1, 'MS':1, 'T3':1, 'T':1, 'TE':1, 'TP':1, 'IN':1 };
+  }
+
+  /** Cajeros del turno que se ve: { faltan, total } (misma cuenta que el panel 📌), o null si no hay programación de esa fecha. */
+  function contarCajerosFaltantes() {
+    const info = infoFechaTablero();
+    if (!info || !hayProgMes(info.mes, info.anio)) return null;
+    const turno = (document.getElementById('turno-display')?.value || 'TARDE').trim().toUpperCase();
+    const cods = codigosCajerosDelTurno(turno);
+    const mapa = mapaProgramacionDelDia(info.dia);
+    const asignados = new Set();
+    obtenerNombresYaProgramadosEnFecha(true).forEach(function (n) {
+      const leg = extraerLegajo(n);
+      if (leg) asignados.add(leg);
+    });
+    let faltan = 0, total = 0;
+    Object.keys(mapa).forEach(function (leg) {
+      if (!cods[(mapa[leg] || '').trim().toUpperCase()]) return;
+      total++;
+      if (!asignados.has(leg)) faltan++;
+    });
+    return { faltan: faltan, total: total, turno: turno };
+  }
+
+  /** Numerito del renglón "Cajeros del día" en Herramientas: rojo = cuántos faltan; ✓ verde = están todos. */
+  function actualizarNumeroCajerosFaltan() {
+    const btn = document.getElementById('btnCajerosDia');
+    if (!btn || !btn.offsetWidth) return; // ventana cerrada o usuario sin ese botón
+    let c = null;
+    try { c = contarCajerosFaltantes(); } catch (e) {}
+    if (!c || !c.total) {
+      btn.removeAttribute('data-faltan');
+      btn.title = 'Cajeros del día (CAD)';
+      return;
+    }
+    btn.setAttribute('data-faltan', c.faltan ? String(c.faltan) : '✓');
+    btn.title = c.faltan
+      ? ('Faltan programar ' + c.faltan + ' de ' + c.total + ' (' + c.turno + ')')
+      : ('Los ' + c.total + ' de ' + c.turno + ' ya están programados');
+  }
+  // Al día mientras la ventana está abierta: cambios propios, de otra PC, de fecha o de turno
+  setInterval(actualizarNumeroCajerosFaltan, 1500);
+
 function abrirPanelCajerosDia() {
     const panel = document.getElementById('panel-cajeros-dia');
     const body = document.getElementById('panel-cajeros-dia-body');
@@ -8159,9 +8215,7 @@ function abrirPanelCajerosDia() {
     otroTurno.sort(function (a, b) { return a.nom.localeCompare(b.nom, 'es'); });
 
     const turnoVistaCaj = (document.getElementById('turno-display')?.value || 'TARDE').trim().toUpperCase();
-    const codsPermitidos = (turnoVistaCaj === 'NOCHE')
-      ? { 'N':1, 'E1':1, 'E':1, 'X':1, 'NP':1 }
-      : { 'MD':1, 'MS':1, 'T3':1, 'T':1, 'TE':1, 'TP':1, 'IN':1 };
+    const codsPermitidos = codigosCajerosDelTurno(turnoVistaCaj);
     const orden = ['MD','MS','T3','T','TE','TP','IN','N','E','E1','X','NP','14F','F14'];
     const cods = Object.keys(grupos).filter(function (c) {
       return !!codsPermitidos[c];
@@ -8274,7 +8328,7 @@ function abrirPanelCajerosDia() {
       let extra = '';
       const nAlert = fuera.length + otroTurno.length;
       if (nAlert) extra = ' · ⚠ ' + nAlert + ' a revisar';
-      tit.textContent = 'Cajeros programados · día ' + info.dia + '/9  ·  faltan ' + totalFaltan + ' de ' + totalProg + extra;
+      tit.textContent = 'Cajeros programados · día ' + info.dia + '/' + (info.mes + 1) + '  ·  faltan ' + totalFaltan + ' de ' + totalProg + extra;
     }
     panel.classList.add('visible');
   }
@@ -18074,7 +18128,10 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       panel.classList.toggle('herr-abierta', si);
       boton.classList.toggle('activa', si);
       try { localStorage.setItem(LS_ABIERTA, si ? '1' : '0'); } catch (e) {}
-      if (si) { const p = posGuardada(); ubicar(p.x, p.y); }
+      if (si) {
+        const p = posGuardada(); ubicar(p.x, p.y);
+        try { actualizarNumeroCajerosFaltan(); } catch (e) {}
+      }
     }
     boton.addEventListener('click', function () { abrir(!panel.classList.contains('herr-abierta')); });
     cab.querySelector('button').addEventListener('click', function () { abrir(false); });
