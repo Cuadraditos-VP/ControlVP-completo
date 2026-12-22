@@ -18078,6 +18078,11 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     }
     boton.addEventListener('click', function () { abrir(!panel.classList.contains('herr-abierta')); });
     cab.querySelector('button').addEventListener('click', function () { abrir(false); });
+    // Al elegir una función la ventana se cierra sola (antes de ejecutarla, para que no tape lo que se abre)
+    panel.addEventListener('click', function (e) {
+      const b = e.target.closest('.btn');
+      if (b && !b.disabled) abrir(false);
+    }, true);
     let arr = null;
     cab.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button')) return;
