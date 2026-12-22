@@ -3422,6 +3422,26 @@
     nombresPermitidos = nueva;
     return cambio;
   }
+  /** "perez 12345" o "Pérez (12345)" → { nombre: "PÉREZ (12345)", leg }; null si no es apellido + legajo */
+  function leerCajeroEscrito(texto) {
+    const m = String(texto || '').trim().match(/^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’., -]*?)\s*\(?\s*(\d{4,6})\s*\)?$/);
+    return m ? { nombre: m[1].trim().toUpperCase().replace(/\s+/g, ' ') + ' (' + m[2] + ')', leg: m[2] } : null;
+  }
+  /** Agrega un cajero a la lista de este navegador. Devuelve el nombre como quedó en la lista. */
+  function agregarCajeroALista(nombre) {
+    const leg = _legajoDe(nombre);
+    const enLista = function () { return nombresPermitidos.find(function (n) { return n === nombre || (leg && _legajoDe(n) === leg); }); };
+    if (enLista()) return enLista();
+    if (leg && listaQuitados.indexOf(leg) >= 0 && gentePrograCajeros()[leg] != null) {
+      listaQuitados = listaQuitados.filter(function (l) { return l !== leg; });
+    } else {
+      if (!Array.isArray(listaExtras)) listaExtras = [];
+      listaExtras.push(nombre);
+    }
+    refrescarListaEmpleados();
+    guardarListaEmpleados();
+    return enLista() || nombre;
+  }
   function guardarListaEmpleados() {
     // Sin Cajeros se sigue guardando la lista entera como antes
     if (!listaDesdeCajeros) _lsPoner(LS_LISTA_VIEJA, nombresPermitidos.filter(Boolean));
@@ -4828,7 +4848,7 @@
     (data.plantas || []).forEach(function (p) {
       (p.secciones || []).forEach(function (sec) {
         (sec.filas || []).forEach(function (f) {
-          const n = (f.nombre || '').trim();
+          const n = nombrePersonaCelda(f.nombre);
           if (n) s.add(n);
         });
       });
@@ -4916,8 +4936,8 @@
     const info = infoFechaTablero();
     const turno = (turnoEfectivo || '').trim().toUpperCase();
     try { refrescarListaEmpleados(); } catch (e) {}
-    const lista = (nombresPermitidos || []).slice();
-    if (nombreSel && !lista.includes(nombreSel)) lista.push(nombreSel);
+    const lista = (nombresPermitidos || []).filter(function (n) { return n !== NOMBRE_CENTRAL; });
+    if (nombreSel && nombreSel !== NOMBRE_CENTRAL && !lista.includes(nombreSel)) lista.push(nombreSel);
     yaUsados = yaUsados || new Set();
 
     let mapaHoy = {};
@@ -4957,6 +4977,8 @@
       optEmpty.style.background = '#ffffff';
       if (!nombreSel) optEmpty.selected = true;
       selectNombre.appendChild(optEmpty);
+      // CENTRAL: disponible en todos los casilleros, las veces que haga falta
+      selectNombre.appendChild(crearOpcionNombre(NOMBRE_CENTRAL, nombreSel, null, '', turno));
     }
 
     // Orden al azar ESTABLE: se sortea una vez y se respeta al reabrir el desplegable.
@@ -6583,7 +6605,7 @@
           const tit = (sec.titulo || '').trim().toUpperCase();
           if (tit === 'CAJA CENTRAL' || tit === 'NOVEDADES') return;
           (sec.filas || []).forEach(function (f) {
-            const n = (f.nombre || '').trim();
+            const n = nombrePersonaCelda(f.nombre);
             if (n) s.add(n);
           });
         });
@@ -6605,7 +6627,7 @@
         const tit = (span && span.textContent || '').trim().toUpperCase();
         if (tit === 'CAJA CENTRAL' || tit === 'NOVEDADES') return;
         secEl.querySelectorAll('select.nombre-select').forEach(function (sel) {
-          const n = ((sel.dataset.toggleOrigVal !== undefined ? sel.dataset.toggleOrigVal : sel.value) || '').trim();
+          const n = nombrePersonaCelda(sel.dataset.toggleOrigVal !== undefined ? sel.dataset.toggleOrigVal : sel.value);
           if (n) s.add(n);
         });
       });
@@ -6693,7 +6715,7 @@
           const tit = (sec.titulo || '').trim().toUpperCase();
           if (tit === 'NOVEDADES' || tit === 'CAJA CENTRAL') return;
           (sec.filas || []).forEach(function (f) {
-            const nom = (f && f.nombre || '').trim();
+            const nom = nombrePersonaCelda(f && f.nombre);
             if (!nom) return;
             if (!contarDias && !f.temprano) return;
             if (!stats[nom]) stats[nom] = { dias: new Set(), temprano: new Set(), fechasTemprano: [] };
@@ -7034,7 +7056,7 @@
             const ctFila = String((f && f.turno) || '').trim().toUpperCase();
             if (ctFila) ultimoCt = ctFila;
             const ct = ctFila || ultimoCt;
-            const nom = _nombreKeyHE(f && f.nombre);
+            const nom = _nombreKeyHE(nombrePersonaCelda(f && f.nombre));
             if (!nom) return;
             const he = horasExtraPorCodigo(ct, fecha, null);
             if (!he) return;
@@ -10366,9 +10388,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
             if (!incluirNovedades) return;
           }
           (s.filas || []).forEach(f => {
-            const nom = (typeof normalizarNombreCelda === 'function')
-              ? normalizarNombreCelda(f.nombre)
-              : String(f.nombre || '').trim();
+            const nom = nombrePersonaCelda(f.nombre);
             if (nom && nom !== '—') contador[nom] = (contador[nom] || 0) + 1;
           });
         });
@@ -10445,7 +10465,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
           (tit === 'CASTITO' || tit === 'VENTA DE TICKETS')
         );
         (s.filas || []).forEach(function (f) {
-          const nom = (f.nombre || '').trim();
+          const nom = nombrePersonaCelda(f.nombre);
           if (!nom) return;
           if (plantaNom === 'PLANTA BAJA' && tit === 'CASTITO') castito.add(nom);
           if (plantaNom === 'PLANTA BAJA' && tit === 'VENTA DE TICKETS') venta.add(nom);
@@ -10468,7 +10488,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
         (otro.plantas || []).forEach(function (p) {
           (p.secciones || []).forEach(function (s) {
             (s.filas || []).forEach(function (f) {
-              const nom = (f.nombre || '').trim();
+              const nom = nombrePersonaCelda(f.nombre);
               if (nom) otrasOcurrencias[nom] = (otrasOcurrencias[nom] || 0) + 1;
             });
           });
@@ -10498,6 +10518,13 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     // Guión tipográfico o ASCII usados solo como marcador de vacío
     if (t === '—' || t === '–' || t === '-' || t === '−') return '';
     return t;
+  }
+  /** Texto fijo que se puede poner en cualquier casillero además de los cajeros. No es una persona. */
+  const NOMBRE_CENTRAL = 'CENTRAL';
+  /** Como normalizarNombreCelda, pero '' para CENTRAL: para lo que cuenta o compara personas (repetidos, resúmenes, horas extra…) */
+  function nombrePersonaCelda(n) {
+    const t = normalizarNombreCelda(n);
+    return t.toUpperCase() === NOMBRE_CENTRAL ? '' : t;
   }
   /**
    * En JEFES: true si la fila difiere de Cabina (turno, nombre o nota).
@@ -10586,7 +10613,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
       (p.secciones || []).forEach(function (s) {
         if ((s.titulo || '').trim().toUpperCase() !== 'NOVEDADES') return;
         (s.filas || []).forEach(function (f) {
-          const nom = (f.nombre || '').trim();
+          const nom = nombrePersonaCelda(f.nombre);
           if (!nom) return;
           const nota = String(f.nota || '').trim();
           if (nota) map[nom] = nota.slice(0, 3).toUpperCase();
@@ -10629,7 +10656,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
         (sec.filas || []).forEach(function (fila, fIdx) {
           const ctFila = String((fila && fila.turno) || '').trim().toUpperCase();
           if (ctFila) ctHeredado = ctFila;
-          const n = normalizarNombreCelda(fila && fila.nombre);
+          const n = nombrePersonaCelda(fila && fila.nombre);
           if (!n) return;
           (map[n] = map[n] || []).push({
             pIdx: pIdx, sIdx: sIdx, fIdx: fIdx,
@@ -10977,6 +11004,19 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
         }
       });
     }
+    // Al escribir, CENTRAL va al final: con pocas letras, Enter sigue eligiendo al cajero
+    if (q && !isTurno) {
+      const iC = list.findIndex(function (it) { return it.type !== 'group' && it.value === NOMBRE_CENTRAL; });
+      if (iC >= 0) list.push(list.splice(iC, 1)[0]);
+    }
+    // Apellido + legajo de alguien que no está en la lista: se ofrece agregarlo ahí mismo
+    if (!isTurno) {
+      const esc = leerCajeroEscrito(texto);
+      if (esc) {
+        const ya = src.find(function (it) { return it.type !== 'group' && extraerLegajo(it.value) === esc.leg; });
+        list = [ya || { type: 'item', value: esc.nombre, label: '➕ Agregar ' + esc.nombre, nuevo: true, color: '#1e5a3a' }];
+      }
+    }
     _comboState.filtrados = list;
     let idx = -1;
     for (let i = 0; i < list.length; i++) {
@@ -11001,7 +11041,9 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     if (!list.length) {
       const vac = document.createElement('div');
       vac.className = 'combo-vacio';
-      vac.textContent = 'Sin coincidencias';
+      vac.textContent = (_comboState.select && _comboState.select.classList.contains('nombre-select'))
+        ? 'Sin coincidencias. Para agregar a alguien, escribí apellido y legajo. Ej: PEREZ 12345'
+        : 'Sin coincidencias';
       caja.appendChild(vac);
       return;
     }
@@ -11081,7 +11123,7 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
     let valor = '';
     const cur = (_comboState.idx >= 0 && list[_comboState.idx]) ? list[_comboState.idx] : null;
     if (cur && cur.type !== 'group') {
-      valor = cur.value;
+      valor = cur.nuevo ? agregarCajeroALista(cur.value) : cur.value;
     } else {
       const onlyItems = list.filter(function (it) { return it.type !== 'group'; });
       if (onlyItems.length === 1) {
@@ -11304,10 +11346,9 @@ if (pack.auditoria && Array.isArray(pack.auditoria) && pack.auditoria.length) {
   function encontrarCasilleroOriginalNombre(nom, filaActual) {
     const plantasEl = document.getElementById('plantas');
     if (!plantasEl || !nom) return null;
-    const norm = (typeof normalizarNombreCelda === 'function')
-      ? function (n) { return normalizarNombreCelda(n); }
-      : function (n) { return String(n || '').trim(); };
+    const norm = nombrePersonaCelda; // CENTRAL puede estar en varios casilleros: no se salta al otro
     const target = norm(nom);
+    if (!target) return null;
     const selects = plantasEl.querySelectorAll('select.nombre-select');
     for (let i = 0; i < selects.length; i++) {
       const sel = selects[i];
@@ -14848,7 +14889,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
         if (!f) return;
         const tu = String(f.turno || '').trim().toUpperCase();
         if (tu) ult = tu;
-        const nom = (f.nombre || '').trim();
+        const nom = nombrePersonaCelda(f.nombre);
         if (!nom) return;
         out.push({ fila: f, turnoEf: ult, nombre: nom });
       });
@@ -14992,10 +15033,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     const mapaNovOrig = (typeof mapaCodigosNovedades === 'function')
       ? mapaCodigosNovedades(orig)
       : {};
-    const normNom = function (n) {
-      return (typeof normalizarNombreCelda === 'function')
-        ? normalizarNombreCelda(n) : String(n || '').trim();
-    };
+    const normNom = nombrePersonaCelda; // CENTRAL no es una persona
     const codigoNov = function (nomFull) {
       if (!nomFull) return '';
       return mapaNov[nomFull] || mapaNovOrig[nomFull] || '';
@@ -15235,10 +15273,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
   function generarResumenCruceTardeNoche(cache) {
     const vacio = { porOrigen: { TARDE: '', NOCHE: '' }, nombres: {} };
     if (!cache) return vacio;
-    const normNom = function (n) {
-      return (typeof normalizarNombreCelda === 'function')
-        ? normalizarNombreCelda(n) : String(n || '').trim();
-    };
+    const normNom = nombrePersonaCelda; // CENTRAL no es una persona
     const turnoEffFila = function (filas, idx) {
       for (let i = idx; i >= 0; i--) {
         const t = String((filas[i] && filas[i].turno) || '').trim().toUpperCase();
