@@ -3074,14 +3074,16 @@
   .top-bar .controles.herr-abierta .btn-cierre { opacity: 0.85; }
   .top-bar .controles.herr-abierta .btn:hover:not(:disabled):not(.btn-disabled)::before { background: #e3edf5; }
   .top-bar .controles.herr-abierta .btn:disabled::before, .top-bar .controles.herr-abierta .btn.btn-disabled::before { color: #777; }
-  /* Numerito de cajeros que faltan programar */
-  .top-bar .controles.herr-abierta .btn[data-faltan]::after {
-    content: attr(data-faltan); position: absolute; right: calc(100% + 10px); top: 6px; box-sizing: border-box;
-    min-width: 28px; height: 22px; padding: 0 7px; border-radius: 11px;
-    display: flex; align-items: center; justify-content: center;
-    background: #c62828; color: #ffffff; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 0.82rem; font-weight: 700;
+  /* Numeritos de cajeros que faltan programar: T = tarde, N = noche */
+  .herr-faltan { display: none; }
+  .top-bar .controles.herr-abierta .herr-faltan {
+    position: absolute; right: calc(100% + 10px); top: 0; height: 34px; display: flex; align-items: center; gap: 5px;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 0.82rem; font-weight: 700;
   }
-  .top-bar .controles.herr-abierta .btn[data-faltan="✓"]::after { background: #2e7d32; }
+  .herr-faltan span { padding: 0 8px; height: 22px; line-height: 22px; border-radius: 11px; color: #ffffff; white-space: nowrap; }
+  .herr-faltan .falta-tarde { background: #c45c00; }
+  .herr-faltan .falta-noche { background: #254061; }
+  .herr-faltan .falta-listo { background: #2e7d32; }
   .herr-cabecera {
     position: sticky; top: 0; z-index: 2;
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -8045,42 +8047,53 @@
       : { 'MD':1, 'MS':1, 'T3':1, 'T':1, 'TE':1, 'TP':1, 'IN':1 };
   }
 
-  /** Cajeros del turno que se ve: { faltan, total } (misma cuenta que el panel 📌), o null si no hay programación de esa fecha. */
+  /** Cajeros de cada turno: { TARDE: { faltan, total }, NOCHE: { faltan, total } } (misma cuenta que el panel 📌), o null si no hay programación de esa fecha. */
   function contarCajerosFaltantes() {
     const info = infoFechaTablero();
     if (!info || !hayProgMes(info.mes, info.anio)) return null;
-    const turno = (document.getElementById('turno-display')?.value || 'TARDE').trim().toUpperCase();
-    const cods = codigosCajerosDelTurno(turno);
     const mapa = mapaProgramacionDelDia(info.dia);
     const asignados = new Set();
     obtenerNombresYaProgramadosEnFecha(true).forEach(function (n) {
       const leg = extraerLegajo(n);
       if (leg) asignados.add(leg);
     });
-    let faltan = 0, total = 0;
-    Object.keys(mapa).forEach(function (leg) {
-      if (!cods[(mapa[leg] || '').trim().toUpperCase()]) return;
-      total++;
-      if (!asignados.has(leg)) faltan++;
+    const res = {};
+    ['TARDE', 'NOCHE'].forEach(function (turno) {
+      const cods = codigosCajerosDelTurno(turno);
+      const r = res[turno] = { faltan: 0, total: 0 };
+      Object.keys(mapa).forEach(function (leg) {
+        if (!cods[(mapa[leg] || '').trim().toUpperCase()]) return;
+        r.total++;
+        if (!asignados.has(leg)) r.faltan++;
+      });
     });
-    return { faltan: faltan, total: total, turno: turno };
+    return res;
   }
 
-  /** Numerito del renglón "Cajeros del día" en Herramientas: rojo = cuántos faltan; ✓ verde = están todos. */
+  /** Numeritos del renglón "Cajeros del día" en Herramientas: T = faltan de tarde, N = faltan de noche; en verde con ✓ si están todos. */
   function actualizarNumeroCajerosFaltan() {
     const btn = document.getElementById('btnCajerosDia');
     if (!btn || !btn.offsetWidth) return; // ventana cerrada o usuario sin ese botón
     let c = null;
     try { c = contarCajerosFaltantes(); } catch (e) {}
-    if (!c || !c.total) {
-      btn.removeAttribute('data-faltan');
-      btn.title = 'Cajeros del día (CAD)';
-      return;
+    let caja = btn.querySelector('.herr-faltan');
+    if (!caja) {
+      caja = document.createElement('div');
+      caja.className = 'herr-faltan';
+      btn.appendChild(caja);
     }
-    btn.setAttribute('data-faltan', c.faltan ? String(c.faltan) : '✓');
-    btn.title = c.faltan
-      ? ('Faltan programar ' + c.faltan + ' de ' + c.total + ' (' + c.turno + ')')
-      : ('Los ' + c.total + ' de ' + c.turno + ' ya están programados');
+    let html = '';
+    const detalle = [];
+    if (c) {
+      ['TARDE', 'NOCHE'].forEach(function (turno) {
+        const r = c[turno];
+        if (!r.total) return;
+        html += '<span class="falta-' + turno.toLowerCase() + (r.faltan ? '' : ' falta-listo') + '">' + turno.charAt(0) + ' ' + (r.faltan || '✓') + '</span>';
+        detalle.push(turno + ': ' + (r.faltan ? ('faltan ' + r.faltan + ' de ' + r.total) : ('están los ' + r.total)));
+      });
+    }
+    if (caja.dataset.html !== html) { caja.dataset.html = html; caja.innerHTML = html; }
+    btn.title = detalle.length ? detalle.join(' · ') : 'Cajeros del día (CAD)';
   }
   // Al día mientras la ventana está abierta: cambios propios, de otra PC, de fecha o de turno
   setInterval(actualizarNumeroCajerosFaltan, 1500);
