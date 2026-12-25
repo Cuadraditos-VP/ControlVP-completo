@@ -3091,6 +3091,24 @@
     font-size: 0.85rem; font-weight: 700; cursor: move; user-select: none; touch-action: none;
   }
   .herr-cabecera button { background: transparent; border: none; color: #fff; font-size: 1rem; cursor: pointer; padding: 0 4px; line-height: 1; }
+  .herr-cabecera > span { flex: 1; white-space: nowrap; overflow: hidden; }
+  .herr-cabecera .herr-modo { border: 1px solid #8a8a8a; font-size: 0.74rem; font-weight: 600; padding: 4px 8px; white-space: nowrap; }
+  .herr-cabecera .herr-modo:hover { background: #666; }
+  /* Modo "solo íconos": cuadrícula compacta sin leyendas (el nombre aparece al dejar el mouse encima) */
+  .top-bar .controles.herr-abierta.herr-solo-iconos {
+    --herr-icono: 40px; --herr-ancho: calc(5 * var(--herr-icono) + 2px);
+    grid-template-columns: repeat(5, var(--herr-icono)); scrollbar-width: none;
+  }
+  .top-bar .controles.herr-solo-iconos.herr-abierta::-webkit-scrollbar { display: none; }
+  .herr-solo-iconos > .herr-cabecera { grid-column: 1 / -1; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos > .grupo-btns::before { content: ''; grid-column: 1 / -1; height: 5px; padding: 0; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos > .grupo-btns:first-of-type::before { height: 0; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos .btn { height: 38px; min-height: 38px; border-right: 1px solid #ffffff; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos .btn::before { display: none; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos .btn:hover:not(:disabled):not(.btn-disabled) { box-shadow: inset 0 0 0 2px #ffffff; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos .btn:has(> .herr-faltan:not(:empty)) { padding-bottom: 14px; }
+  .top-bar .controles.herr-abierta.herr-solo-iconos .herr-faltan { left: 0; right: 0; top: auto; bottom: 0; height: 14px; gap: 0; font-size: 0.58rem; letter-spacing: -0.3px; }
+  .herr-solo-iconos .herr-faltan span { flex: 1; padding: 0; height: 14px; line-height: 14px; border-radius: 0; text-align: center; }
   #btnHerramientas.activa { background: #222; }
   /* Colores originales de cada herramienta */
   .top-bar .controles .btn-undo, .top-bar .controles .btn-redo { background: #5c4033; }
@@ -8115,7 +8133,7 @@
       });
     }
     if (caja.dataset.html !== html) { caja.dataset.html = html; caja.innerHTML = html; }
-    btn.title = detalle.length ? detalle.join(' · ') : 'Cajeros del día (CAD)';
+    btn.title = 'Cajeros del día (CAD)' + (detalle.length ? ' — ' + detalle.join(' · ') : '');
   }
   // Al día mientras la ventana está abierta: cambios propios, de otra PC, de fecha o de turno
   setInterval(actualizarNumeroCajerosFaltan, 1500);
@@ -18148,14 +18166,14 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
 <script>
 /* Ventana de herramientas: 🧰 la abre/cierra; se arrastra desde la barra de arriba y recuerda dónde quedó */
 (function () {
-  const LS_POS = 'cvp_herr_pos_v1', LS_ABIERTA = 'cvp_herr_abierta_v1';
+  const LS_POS = 'cvp_herr_pos_v1', LS_ABIERTA = 'cvp_herr_abierta_v1', LS_ICONOS = 'cvp_herr_solo_iconos_v1';
   function iniciar() {
     const panel = document.querySelector('.top-bar .controles');
     const boton = document.getElementById('btnHerramientas');
     if (!panel || !boton) return;
     const cab = document.createElement('div');
     cab.className = 'herr-cabecera';
-    cab.innerHTML = '<span>Herramientas</span><button type="button" title="Cerrar">✕</button>';
+    cab.innerHTML = '<span></span><button type="button" class="herr-modo"></button><button type="button" class="herr-cerrar" title="Cerrar">✕</button>';
     panel.insertBefore(cab, panel.firstChild);
     function ubicar(x, y) {
       const w = panel.offsetWidth || 340;
@@ -18172,6 +18190,26 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       const r = boton.getBoundingClientRect();
       return { x: r.right - (panel.offsetWidth || 340), y: r.bottom + 6 };
     }
+    function guardarPos() {
+      try { localStorage.setItem(LS_POS, JSON.stringify({ x: parseFloat(panel.style.left) || 0, y: parseFloat(panel.style.top) || 0 })); } catch (e) {}
+    }
+    /* Solo íconos, o íconos con leyendas */
+    function ponerModo(soloIconos) {
+      const bModo = cab.querySelector('.herr-modo');
+      panel.classList.toggle('herr-solo-iconos', soloIconos);
+      cab.querySelector('span').textContent = soloIconos ? '⠿' : 'Herramientas';
+      bModo.textContent = soloIconos ? 'Ver leyendas' : 'Solo íconos';
+      bModo.title = soloIconos ? 'Mostrar los íconos con sus leyendas' : 'Mostrar solo los íconos, sin leyendas';
+    }
+    cab.querySelector('.herr-modo').addEventListener('click', function () {
+      const soloIconos = !panel.classList.contains('herr-solo-iconos');
+      const r = panel.getBoundingClientRect();
+      ponerModo(soloIconos);
+      try { localStorage.setItem(LS_ICONOS, soloIconos ? '1' : '0'); } catch (e) {}
+      // El borde derecho queda quieto: el botón sigue bajo el dedo o el mouse
+      ubicar(r.right - panel.offsetWidth, r.top);
+      guardarPos();
+    });
     function abrir(si) {
       panel.classList.toggle('herr-abierta', si);
       boton.classList.toggle('activa', si);
@@ -18182,7 +18220,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
       }
     }
     boton.addEventListener('click', function () { abrir(!panel.classList.contains('herr-abierta')); });
-    cab.querySelector('button').addEventListener('click', function () { abrir(false); });
+    cab.querySelector('.herr-cerrar').addEventListener('click', function () { abrir(false); });
     let arr = null;
     cab.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button')) return;
@@ -18198,13 +18236,16 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     function soltar() {
       if (!arr) return;
       arr = null;
-      try { localStorage.setItem(LS_POS, JSON.stringify({ x: parseFloat(panel.style.left) || 0, y: parseFloat(panel.style.top) || 0 })); } catch (e) {}
+      guardarPos();
     }
     cab.addEventListener('pointerup', soltar);
     cab.addEventListener('pointercancel', soltar);
     window.addEventListener('resize', function () {
       if (panel.classList.contains('herr-abierta')) ubicar(parseFloat(panel.style.left) || 0, parseFloat(panel.style.top) || 0);
     });
+    let soloIconos = false;
+    try { soloIconos = localStorage.getItem(LS_ICONOS) === '1'; } catch (e) {}
+    ponerModo(soloIconos);
     let abierta = false;
     try { abierta = localStorage.getItem(LS_ABIERTA) === '1'; } catch (e) {}
     abrir(abierta);
@@ -18239,7 +18280,7 @@ try { registrarAuditoria('guardar', 'Guardó historial (' + hoja + '). Turnos: '
     return;
   }
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw-tablero.js?v=2026121114', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('./sw-tablero.js?v=2026122501', { updateViaCache: 'none' })
       .then(function (reg) {
         console.info('PWA SW OK', reg.scope, '2026101201');
         try { reg.update(); } catch (e) {}
